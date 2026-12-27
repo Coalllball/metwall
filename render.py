@@ -6,7 +6,7 @@
 import os
 import random
 
-from PIL import Image, ImageDraw, ImageFont, ImageFilter
+from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageOps
 
 # ── 风格注册表 ──────────────────────────────────────────────
 STYLES = {}
@@ -19,11 +19,30 @@ def register(name):
     return deco
 
 
+def auto_style(image_size, screen_size):
+    """按画作与屏幕实际比例选版，铺满时最多裁去原作面积的 15%。"""
+    iw, ih = image_size
+    sw, sh = screen_size
+    # 对比宽高比的交叉乘积，避免恰好位于阈值时产生浮点误差。
+    a, b = iw * sh, sw * ih
+    if (iw >= ih) == (sw >= sh) and min(a, b) * 100 >= max(a, b) * 85:
+        return "gallery"
+    if sw > sh and a < b:
+        # 展签的图片区占屏宽 70%，与其比例接近时能保留更多内容。
+        if iw > ih and min(a * 10, b * 7) * 100 >= max(a * 10, b * 7) * 85:
+            return "label"
+        return "column"
+    return "pedestal"
+
+
 def render(info, style, size, img_path):
-    """入口：加载图 → 按风格合成。style='random' 时随机挑一个。"""
+    """按实际显示方向排版，返回画布和最终使用的具体风格。"""
+    with Image.open(img_path) as source:
+        img = ImageOps.exif_transpose(source).convert("RGB")
     if style == "random":
         style = random.choice(list(STYLES))
-    img = Image.open(img_path).convert("RGB")
+    elif style == "auto":
+        style = auto_style(img.size, size)
     fn = STYLES[style]
     return fn(img, sanitize_info(info), size), style
 
@@ -59,9 +78,11 @@ def cover(img, size):
     iw, ih = img.size
     scale = max(tw / iw, th / ih)
     nw, nh = int(iw * scale + 0.5), int(ih * scale + 0.5)
-    img = img.resize((nw, nh), Image.LANCZOS)
     x, y = (nw - tw) // 2, (nh - th) // 2
-    return img.crop((x, y, x + tw, y + th))
+    # 将原有的整数像素裁剪框映射回源图，交给 Pillow 一次采样。
+    # 长卷只需放大可见区域，避免为屏幕外的部分分配巨幅中间图。
+    box = (x * iw / nw, y * ih / nh, (x + tw) * iw / nw, (y + th) * ih / nh)
+    return img.resize(size, Image.LANCZOS, box=box)
 
 
 def contain(img, box):
@@ -93,14 +114,21 @@ def vgradient(size, start_alpha, end_alpha, color=(0, 0, 0)):
 
 
 def wrap_text(draw, text, font, max_width):
-    """按像素宽度折行。"""
+    """按像素宽度折行，优先在空格处分割，单词本身太长才逐字折行。"""
     lines, cur = [], ""
-    for ch in text:
-        if draw.textlength(cur + ch, font=font) <= max_width:
-            cur += ch
-        else:
+    for word in text.split():
+        candidate = f"{cur} {word}" if cur else word
+        if draw.textlength(candidate, font=font) <= max_width:
+            cur = candidate
+            continue
+        if cur:
             lines.append(cur)
-            cur = ch
+        cur = ""
+        for ch in word:
+            if cur and draw.textlength(cur + ch, font=font) > max_width:
+                lines.append(cur)
+                cur = ""
+            cur += ch
     if cur:
         lines.append(cur)
     return lines
@@ -178,8 +206,8 @@ def render_gallery(img, info, size):
     y -= f_title.size + 6
     text_with_shadow(draw, (margin, y), title, f_title, fill=white)
 
-    # 左侧细装饰线（画廊展签感）
-    draw.rectangle([margin, y + f_title.size + 14, margin + int(W * 0.06), y + f_title.size + 16], fill=(255, 255, 255, 220))
+    # 装饰线置于标题上方，避免盖住艺术家姓名。
+    draw.rectangle([margin, y - 14, margin + int(W * 0.06), y - 12], fill=(255, 255, 255, 220))
 
     return canvas
 
@@ -248,8 +276,10 @@ def render_label(img, info, size):
     artist = (info.get("artistDisplayName") or "Unknown artist").upper()
     f_artist = _font("serif", max(int(H * 0.020), 14))
     y += int(H * 0.02)
-    draw.text((x, y), artist, font=f_artist, fill=(90, 90, 90))
-    y += f_artist.size * 2
+    for line in wrap_text(draw, artist, f_artist, max_w)[:3]:
+        draw.text((x, y), line, font=f_artist, fill=(90, 90, 90))
+        y += int(f_artist.size * 1.35)
+    y += int(f_artist.size * .65)
 
     # 年代 / 部门 / 材质 / 文化 / 尺寸
     f_meta = _font("serif", max(int(H * 0.018), 13))

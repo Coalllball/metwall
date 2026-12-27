@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   test:
-    name: 渲染测试 · ${{ matrix.os }} · py${{ matrix.python }}
+    name: 安装、渲染与面板测试 · ${{ matrix.os }} · py${{ matrix.python }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -29,13 +29,27 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
-      - name: 安装依赖
+      - name: 构建并安装 wheel
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[web,dev]"
+          python -m pip install ".[web,dev]"
 
-      - name: 单元测试（离线渲染全部风格）
-        run: pytest tests/ -v
+      - name: 从安装包导入面板，检查静态资源与种子包
+        shell: bash
+        run: |
+          # -I 排除当前目录，避免源码中的资源掩盖打包遗漏。
+          python -I - <<'PY'
+          from pathlib import Path
+          from server.app import STATIC_DIR, SEED_DIR
+          for source, installed in (("server/static", STATIC_DIR), ("seed", SEED_DIR)):
+              for path in Path(source).rglob("*"):
+                  if path.is_file():
+                      target = Path(installed) / path.relative_to(source)
+                      assert target.is_file(), f"Missing from wheel: {path}"
+          PY
+
+      - name: 单元测试（离线渲染与面板 API）
+        run: python -m pytest tests/ -v
 
       - name: 平台体检
         shell: bash
@@ -44,6 +58,24 @@ jobs:
       - name: 出图（作为跨平台渲染证据归档）
         shell: bash
         run: python tools/preview.py --out preview
+
+      - name: Linux 横竖屏壁纸实测（隔离 Xvfb + feh）
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        shell: bash
+        env:
+          XDG_SESSION_TYPE: x11
+          XDG_CURRENT_DESKTOP: i3
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth x11-xserver-utils feh scrot
+          unset WAYLAND_DISPLAY
+          export HOME="$(mktemp -d)"
+          echo "## Linux X11 虚拟桌面 · feh" >> "$GITHUB_STEP_SUMMARY"
+          for size in 1280x720 720x1280; do
+            # feh 退出后保留虚拟屏幕内容，供 scrot 回读比对。
+            xvfb-run -a -s "-screen 0 ${size}x24 -noreset" python -I tools/desktop_ci.py "$size" \
+              | tee -a "$GITHUB_STEP_SUMMARY"
+          done
 
       - name: 上传出图与体检报告
         if: always()
@@ -55,8 +87,7 @@ jobs:
             doctor.txt
           if-no-files-found: ignore
 
-  # macOS 壁纸设置至今没有真机确认过。本 job 在真实 macOS runner 上跑一次，
-  # 结果写进 Job Summary 供观察；不阻塞 CI（尚未验证的能力不该拦住提交）。
+  # GitHub 托管的 macOS 图形会话可能限制自动化权限，单独记录命令和回读结果。
   macos-live-wallpaper:
     name: macOS 壁纸实机验证（仅观测）
     runs-on: macos-latest
@@ -69,18 +100,19 @@ jobs:
           python-version: "3.12"
 
       - name: 安装依赖
-        run: pip install -e .
+        run: python -m pip install .
 
-      - name: 出图 + 真实尝试设为桌面壁纸
+      - name: 主屏探测、横竖排版与壁纸回读
         shell: bash
-        run: python tools/doctor.py --apply > macos-apply.txt 2>&1 || true
+        timeout-minutes: 3
+        run: python -I -u tools/desktop_ci.py 2>&1 | tee macos-apply.txt
 
       - name: 输出结果
+        if: always()
         shell: bash
         run: |
-          cat macos-apply.txt
           {
-            echo "## macOS 壁纸设置实机结果"
+            echo "## macOS 托管环境 · 横竖排版与主屏壁纸"
             echo ""
             echo '```'
             cat macos-apply.txt
@@ -88,7 +120,10 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: 上传结果
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: macos-wallpaper-result
-          path: macos-apply.txt
+          path: |
+            macos-apply.txt
+            preview/

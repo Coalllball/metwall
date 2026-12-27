@@ -3,12 +3,19 @@
 数据层全部复用 met.py / store.py / render.py，本文件只做 HTTP 壳。
 启动：wallpaper serve（或 uvicorn server.app:app）
 """
+import json
 import os
 import re
+import threading
 import time
+from collections import defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor, TimeoutError, as_completed
+from contextlib import asynccontextmanager
+from typing import Annotated
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+import requests
+from fastapi import FastAPI, HTTPException, Path, Query
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 import library
@@ -17,29 +24,34 @@ import notes
 import render
 import store
 
-app = FastAPI(title="Met Wallpaper Dashboard", version="0.1.0")
-
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 WP_DIR = os.path.join(met.CACHE, "wallpapers")
 SEED_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "seed")
 
-# 首次启动：把发布包内的 seed 资源复制进数据目录（首用用户直接有图）
-try:
-    n = met.init_from_seed(os.path.abspath(SEED_DIR))
-    if n:
-        print(f"[metwall] 已从 seed 初始化 {n} 个文件")
-except Exception:
-    pass
+
+@asynccontextmanager
+async def lifespan(app):
+    """启动时准备好本地资源，导入模块不写磁盘、不联网。"""
+    os.makedirs(WP_DIR, exist_ok=True)
+    met.init_from_seed(os.path.abspath(SEED_DIR))
+    cached = _init_library()
+    if cached < 24:
+        _start_prefetch(24 - cached)
+    yield
+
+
+app = FastAPI(title="Met Wallpaper Dashboard", version="0.1.0", lifespan=lifespan)
 
 
 # ── API ─────────────────────────────────────────────────────
-def _img_ratio(oid):
+def _img_ratio(info):
     """作品图宽高比：库里查，无则从文件懒读并记录。"""
+    oid = info["objectID"]
     r = library.ratio(oid)
     if r:
         return r
     try:
-        p = met._img_path(met.get_object(oid), small=True)
+        p = met._img_path(info, small=True)
         if p and os.path.exists(p):
             from PIL import Image as _I
             with _I.open(p) as im:
@@ -63,12 +75,12 @@ def _card(info, cached=False, group=None):
         "thumb": f"/media/img/{oid}_small.jpg",
         "image": f"/media/img/{oid}.jpg",
         "cached": cached,
-        "ratio": _img_ratio(oid),
+        "ratio": _img_ratio(info) if cached else 4 / 3,
         "group": group or {"count": 1, "ids": [oid]},
     }
 
 
-def _group_by_title(rows, exclude_set):
+def _group_by_title(rows):
     """(id, title, artist) 行按 (标题, 作者) 分组：同标题且同作者并一组（堆叠）。
 
     同标题不同作者（如不同画家的《天使报喜》）是不同作品，不并组。
@@ -76,48 +88,51 @@ def _group_by_title(rows, exclude_set):
     """
     groups = {}
     for oid, title, artist in rows:
-        if oid in exclude_set:
-            continue
         key = (title or f"#{oid}", artist or "")
         groups.setdefault(key, []).append(oid)
     return groups
 
 
-def _group_members(rep_ids, ids, max_members=20):
-    """组卡片：代表 + 组内已有小图的成员（前端 hover 轮播用）。"""
-    members = [rep_ids[0]]
-    for oid in rep_ids[1:]:
-        try:
-            p = met._img_path(met.get_object(oid), small=True)
-            if p and os.path.exists(p):
-                members.append(oid)
-                if len(members) >= max_members:
-                    break
-        except Exception:
-            continue
-    return {"count": len(ids), "ids": members}
+def _local_metadata(oid):
+    """只读本地元数据。CLI 收藏和历史可能有元数据但尚未下载小图。"""
+    try:
+        with open(met._meta_path(oid), encoding="utf-8") as f:
+            info = json.load(f)
+        if not isinstance(info, dict) or info.get("objectID") != oid or not info.get("title"):
+            return None
+        fields = ("title", "artistDisplayName", "description", "primaryImage", "primaryImageSmall")
+        if all(isinstance(info.get(field) or "", str) for field in fields):
+            return info
+    except (OSError, ValueError):
+        pass
+    return None
 
 
-def _list_cards(ids):
-    """ID 列表 → 卡片数据（跳过获取失败的）。"""
-    out = []
-    for oid in ids:
-        try:
-            info = met.get_object(oid)
-            out.append(_card(info, cached=True))
-        except Exception:
-            continue
-    return out
+def _has_thumbnail(info):
+    try:
+        return os.path.isfile(met._img_path(info, small=True) or "")
+    except ValueError:  # 旧缓存中的图片 URL 格式有误
+        return False
 
 
-# 会话级"已返回"记录（防单次会话内重复）
-from collections import deque
-_served = deque(maxlen=400)
+def _cached_info(oid):
+    """浏览和精选只显示元数据及小图都在本地的作品。"""
+    info = _local_metadata(oid)
+    return info if info and _has_thumbnail(info) else None
+
+
+def _saved_card(oid):
+    """不联网补齐列表。只有编号的作品也能查看详情、按需取图或取消收藏。"""
+    info = _local_metadata(oid)
+    if info:
+        return _card(info, cached=_has_thumbnail(info))
+    card = _card({"objectID": oid, "title": f"藏品 #{oid}"})
+    card["artist"] = ""  # 尚未加载艺术家信息，不能表示为佚名。
+    return card
 
 
 def _interleave(groups):
     """多部门轮询交错（用于分隔符池，防尾部同部门扎堆）。"""
-    from collections import defaultdict, deque
     g = defaultdict(deque)
     for c in groups:
         g[c.get("department", "")].append(c)
@@ -139,7 +154,6 @@ def _diversify(cards, max_same=3):
     """
     if not cards:
         return cards
-    from collections import defaultdict
     groups = defaultdict(list)
     for c in cards:
         groups[c.get("department", "")].append(c)
@@ -162,258 +176,210 @@ def _diversify(cards, max_same=3):
     return out
 
 
-@app.get("/api/search")
-def api_search(q: str, count: int = 24):
-    """关键词/艺术家搜索 → 卡片列表。详情并行拉取（串行会慢到前端超时）。"""
-    if not q.strip():
-        return {"cards": []}
-    try:
-        ids = met.search(q)[:count * 3]
-    except Exception:
-        raise HTTPException(503, "Met 搜索暂不可用（限流或网络），请稍后再试")
-    from concurrent.futures import ThreadPoolExecutor, as_completed
+BatchSize = Annotated[int, Query(ge=1, le=60)]
+_search_pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="metwall-search")
+
+
+def _rank(q, title, artist):
+    """艺术家优先，其次是精确标题、前缀和其他命中。"""
+    if q in (artist or "").casefold():
+        return 0
+    title = (title or "").casefold()
+    if title == q:
+        return 1
+    if title.startswith(q):
+        return 2
+    return 3
+
+
+def _local_search(q, count):
+    rows = [(oid, title, artist) for oid, title, artist in library.catalog_rows()
+            if q == str(oid) or q in (title or "").casefold() or q in (artist or "").casefold()]
+    rows.sort(key=lambda r: _rank(q, r[1], r[2]))
     cards = []
-    ex = ThreadPoolExecutor(max_workers=8)
+    for oid, _, _ in rows:
+        info = _cached_info(oid)
+        if info:
+            cards.append(_card(info, cached=True))
+            if len(cards) == count:
+                break
+    return cards
+
+
+def _remote_search(q, count):
+    """共享有上限的线程池。只等一轮详情请求，避免超时后仍继续发出排队的请求。"""
+    search = _search_pool.submit(met.search, q, timeout=4, retries=1)
     try:
-        futs = {ex.submit(met.get_object, oid): oid for oid in ids}
-        for f in as_completed(futs):
+        ids = search.result(timeout=5)[:count * 3]
+    except Exception:
+        search.cancel()
+        return [], False
+
+    futures = [_search_pool.submit(met.get_object, oid, timeout=4, retries=1) for oid in ids]
+    cards = {}
+    try:
+        for future in as_completed(futures, timeout=7):
             try:
-                info = f.result()
+                info = future.result()
+                if met._usable(info):
+                    cards[info["objectID"]] = _card(info, cached=_has_thumbnail(info))
             except Exception:
                 continue
-            cached = os.path.exists(met._img_path(info, small=True) or "")
-            cards.append(_card(info, cached=cached))
             if len(cards) >= count:
                 break
+    except TimeoutError:
+        pass
     finally:
-        # 不等未完成的任务：with 块会 shutdown(wait=True) 等到全部完成（含限流重试）
-        ex.shutdown(wait=False)
+        for future in futures:
+            future.cancel()
+    # 保留 Met 的相关度顺序，避免并行请求完成速度影响结果排序。
+    return [cards[oid] for oid in ids if oid in cards], bool(cards) or not ids
 
-    # ── 精确性后处理（Met 全文搜索不区分艺术家/标题）──
-    ql = q.strip().lower()
-    # 1) 搜索词命中艺术家名 → 只保留该艺术家的作品（搜 Monet 只看到莫奈的画）
-    artist_hits = [c for c in cards if ql in (c.get("artist") or "").lower()]
-    if artist_hits:
-        return {"cards": artist_hits[:count]}
-    # 2) 否则标题精确/前缀匹配优先（搜作品名时精确结果排最前）
-    exact = [c for c in cards if ql == (c.get("title") or "").lower()]
-    starts = [c for c in cards
-              if ql and (c.get("title") or "").lower().startswith(ql) and c not in exact]
-    rest = [c for c in cards if c not in exact and c not in starts]
-    return {"cards": (exact + starts + rest)[:count]}
+
+@app.get("/api/search")
+def api_search(q: Annotated[str, Query(max_length=200)], count: BatchSize = 24, local: bool = False):
+    """按标题和艺术家搜索。可只查本地库，Met 不可用时自动回退到本地。"""
+    q = q.strip()
+    if not q:
+        return {"cards": [], "local": local}
+    key = q.casefold()
+    cards = _local_search(key, count)
+    if not local:
+        remote, available = _remote_search(q, count)
+        local = not available
+        cards.extend(remote)
+    unique = {c["id"]: c for c in cards}
+    ranked = sorted(unique.values(), key=lambda c: _rank(key, c["title"], c["artist"]))
+    artists = [c for c in ranked if key in c["artist"].casefold()]
+    return {"cards": (artists or ranked)[:count], "local": local}
 
 
 @app.get("/api/candidates")
-def api_candidates(count: int = 24, exclude: str = ""):
-    """随机候选（按同名系列分组堆叠）：unseen 组优先 → seen 组（LRU）→ 拉新。
+def api_candidates(count: BatchSize = 24, exclude: Annotated[str, Query(max_length=16000)] = ""):
+    """立即返回当前可浏览的本地作品。补货只在后台进行，去重由浏览页单独控制。"""
+    excluded = set()
+    if exclude:
+        for token in exclude.split(","):
+            if not re.fullmatch(r"[0-9]{1,19}", token.strip()):
+                raise HTTPException(422, "exclude 需为逗号分隔的作品编号")
+            excluded.add(int(token))
 
-    - 同标题作品并成一组，只出一个代表卡片（角标 ×N，hover 轮播预览）
-    - seen 按 last_seen 升序：看过的图要等其他图轮过一遍才重现
-    - 同部门打散 + 水位触发补货
-    """
-    import random
-    exclude_set = {int(x) for x in exclude.split(",") if x.strip().isdigit()} | set(_served)
     cards = []
-    seen_all = set()  # 本批已返回的组员 ID（防批内重复）
-
-    # A) unseen 组：新入库优先，足够则整批全缓存秒开
-    for title, ids in _group_by_title(library.unseen_rows(400), exclude_set).items():
-        if len(cards) >= count:
-            break
-        rep = ids[0]
-        try:
-            info = met.get_object(rep)
-            cards.append(_card(info, cached=True, group=_group_members(ids, ids)))
-        except Exception:
+    for ids in _group_by_title(library.catalog_rows()).values():
+        # 先合并 seen 和 unseen 中的同系列，再排除整组，防止组员单独出卡。
+        if not excluded.isdisjoint(ids):
             continue
-        exclude_set.update(ids)   # 组员整组排除（只出代表）
-        seen_all.update(ids)
-
-    # B) seen 组：最久未看优先（LRU），补足
-    need = count - len(cards)
-    if need > 0:
-        for title, ids in _group_by_title(library.seen_rows(400), exclude_set).items():
-            if len(cards) >= count:
-                break
-            rep = ids[0]
-            try:
-                info = met.get_object(rep)
-                cards.append(_card(info, cached=True, group=_group_members(ids, ids)))
-            except Exception:
+        members = []
+        for oid in ids:
+            info = _cached_info(oid)
+            if not info:
                 continue
-            exclude_set.update(ids)
-            seen_all.update(ids)
+            if not members:
+                representative = info
+            members.append(oid)
+            if len(members) == 20:
+                break
+        if members:
+            group = {"count": len(ids), "ids": members}
+            cards.append(_card(representative, cached=True, group=group))
+            if len(cards) == count:
+                break
 
-    # C) 拉新兜底：结果一次性消费——立即入库 + seen，杜绝反复出现
-    need = count - len(cards)
-    if need > 0:
-        try:
-            known = library.all_ids()  # 库中已有（含 seen/unseen）不再拉
-            infos = met.random_candidates(need + 6)
-            for i in infos:
-                oid = i["objectID"]
-                if oid in exclude_set or oid in known:
-                    continue
-                cards.append(_card(i, cached=False))
-                exclude_set.add(oid)
-                seen_all.add(oid)
-                try:
-                    library.ensure([oid])      # 入库：拉新过滤已覆盖
-                    library.mark_seen([oid])   # 立即消费：不进 unseen、不再被拉
-                except Exception:
-                    pass
-                if len(cards) >= count:
-                    break
-        except Exception as e:
-            if not cards:
-                raise HTTPException(503, f"候选拉取失败（Met API 可能限流），稍后再试: {e}")
-
-    # 同部门打散
-    cards = _diversify(cards)
-
-    # 水位触发：unseen 不足则后台补货（新图持续供给）
-    if library.unseen_count() < 60:
-        _start_prefetch()
-
-    for c in cards:
-        _served.append(c["id"])
-        _served.extend(c["group"]["ids"][1:])  # 组员也入会话去重
-    return {"cards": cards}
+    prefetching = False
+    if len(cards) < count or library.unseen_count() < 60:
+        prefetching = _start_prefetch()
+    return {"cards": _diversify(cards), "prefetching": prefetching}
 
 
 @app.post("/api/seen")
 def api_seen(payload: dict):
-    """前端渲染后批量标记已看过（body: {"ids": [...]}）。
-
-    同标题组员一并标记——堆叠组的组员不单独出卡。
-    """
-    ids = payload.get("ids") or []
-    library.mark_seen(ids)
-    library.mark_seen(library.siblings(ids))
+    """仅标记页面实际展示的作品及其同系列组员。"""
+    ids = payload.get("ids", [])
+    if (not isinstance(ids, list) or len(ids) > 200
+            or any(type(oid) is not int or not 0 < oid < 2**63 for oid in ids)):
+        raise HTTPException(422, "ids 需为作品编号数组，每次最多 200 件")
+    library.mark_seen(ids + library.siblings(ids))
     return {"ok": True}
 
 
-# ── 拉新入库：用户一进来即触发，新图下批优先展示 ────────────
 _prefetch_thread = None
+_prefetch_lock = threading.Lock()
+_retry_after = 0
 
 
 def _start_prefetch(limit=12):
-    """后台拉取新图下载入库（幂等：已有线程在跑则跳过）。"""
+    """预热、滚动补货和手动请求共享一个任务。失败后短暂退避。"""
     global _prefetch_thread
-    if _prefetch_thread and _prefetch_thread.is_alive():
-        return
-    import threading
 
     def worker():
+        global _retry_after
+        added = 0
         try:
-            infos = met.random_candidates(limit)
-            for info in infos:
+            for info in met.random_candidates(limit):
                 try:
-                    met.fetch_image(info, small=True)  # 下载后自动 ensure 入库
+                    if met.fetch_image(info, small=True):
+                        added += 1
                 except Exception:
                     continue
         except Exception:
             pass
+        if not added:
+            with _prefetch_lock:
+                _retry_after = time.monotonic() + 15
 
-    _prefetch_thread = threading.Thread(target=worker, daemon=True, name="metwall-prefetch")
-    _prefetch_thread.start()
+    with _prefetch_lock:
+        if _prefetch_thread and _prefetch_thread.is_alive():
+            return True
+        if time.monotonic() < _retry_after:
+            return False
+        _prefetch_thread = threading.Thread(target=worker, daemon=True, name="metwall-prefetch")
+        _prefetch_thread.start()
+        return True
 
 
 @app.post("/api/prefetch")
 def api_prefetch():
     """用户进入页面时调用：后台开始拉新图入库。"""
-    _start_prefetch()
-    return {"ok": True}
+    return {"ok": True, "prefetching": _start_prefetch()}
 
 
-# ── 服务启动：存量缓存入库 + 预热（seed/缓存复用，零网络）───
 def _init_library():
-    """把已下载的 small 图全部登记入库（老缓存/seed 一次性入池）+ 回填标题/作者。"""
-    try:
-        ids = met.cached_ids()
-        titles, artists = {}, {}
-        for oid in ids:
-            mp = os.path.join(met.META_DIR, f"{oid}.json")
-            if os.path.exists(mp):
-                try:
-                    import json as _json
-                    with open(mp, encoding="utf-8") as f:
-                        d = _json.load(f)
-                        titles[oid] = d.get("title") or ""
-                        artists[oid] = d.get("artistDisplayName") or ""
-                except Exception:
-                    pass
-        library.ensure(ids, titles or None, artists or None)
-    except Exception:
-        pass
+    """登记 seed 和已有缓存，缺失或损坏的元数据不阻塞其他作品。"""
+    titles, artists = {}, {}
+    for oid in met.cached_ids():
+        info = _cached_info(oid)
+        if info:
+            titles[oid] = info["title"]
+            artists[oid] = info.get("artistDisplayName") or ""
+    library.ensure(list(titles), titles, artists)
+    return len(titles)
 
 
-def _backfill_ratios():
-    """后台全量回填图片宽高比（存量图懒读只覆盖被请求过的卡片，93% 缺失）。
-
-    小图与大图同比例（Met 同比例缩放），读 small 文件即可。
-    """
-    import threading
-
-    def worker():
-        try:
-            for fn in os.listdir(met.IMG_DIR):
-                if not fn.endswith("_small.jpg"):
-                    continue
-                oid = int(fn.split("_")[0])
-                if library.ratio(oid):
-                    continue
-                from PIL import Image as _I
-                with _I.open(os.path.join(met.IMG_DIR, fn)) as im:
-                    library.set_ratio(oid, round(im.width / im.height, 4))
-        except Exception:
-            pass
-
-    threading.Thread(target=worker, daemon=True, name="metwall-ratios").start()
+@app.get("/api/featured")
+def api_featured():
+    """随包发布的宽幅精选。定制种子包缺少某幅作品时跳过它。"""
+    cards = []
+    for oid in (436535, 437853, 436965, 436528):
+        info = _cached_info(oid)
+        if info:
+            cards.append(_card(info, cached=True))
+    return {"cards": cards}
 
 
-_init_library()
-_backfill_ratios()
-
-
-# ── 服务预热：池不够才拉新，够则直接复用（seed 包/历史缓存）──
-def _prewarm(min_pool=24):
-    """serve 启动时确保本地缓存池达到 min_pool 件。
-
-    优先复用：seed 首充包（app 导入时已初始化进数据目录）和历史浏览缓存，
-    全部本地秒开、零网络。仅当池不足时才从 Met 补缺口。
-    """
-    import threading
-
-    def worker():
-        try:
-            have = len(met.cached_ids())
-            if have >= min_pool:
-                return
-            infos = met.random_candidates(min_pool - have)
-            for info in infos:
-                try:
-                    met.fetch_image(info, small=True)
-                except Exception:
-                    continue
-        except Exception:
-            pass
-
-    t = threading.Thread(target=worker, daemon=True, name="metwall-prewarm")
-    t.start()
-    return t
-
-
-_prewarm()
+ObjectID = Annotated[int, Path(gt=0, lt=10**18)]  # 与图片路由的编号范围一致
 
 
 @app.get("/api/work/{object_id}")
-def api_work(object_id: int):
+def api_work(object_id: ObjectID):
     """作品详情（元数据；大图走 /media/img/{id}.jpg 按需下载）。堆叠组附带同组成员。"""
     try:
-        info = met.get_object(object_id)
-    except Exception:
-        raise HTTPException(404, "作品不存在（可能已被 Met 下架）")
+        info = met.get_object(object_id, timeout=8, retries=1)
+    except requests.RequestException as exc:
+        if exc.response is not None and exc.response.status_code == 404:
+            raise HTTPException(404, "作品不存在（可能已被 Met 下架）") from exc
+        raise HTTPException(503, "暂时无法获取作品详情，请检查网络后重试") from exc
+    except (OSError, ValueError) as exc:
+        raise HTTPException(500, "无法读取或保存作品缓存") from exc
     s = met.summarize(info)
     out = {
         **s,
@@ -421,7 +387,7 @@ def api_work(object_id: int):
         "image": f"/media/img/{object_id}.jpg",
         "thumb": f"/media/img/{object_id}_small.jpg",
         "favorite": store.is_favorite(object_id),
-        "ratio": _img_ratio(object_id),
+        "ratio": _img_ratio(info),
     }
     try:
         sib = library.siblings([object_id])
@@ -434,12 +400,16 @@ def api_work(object_id: int):
 
 # ── 收藏 / 历史 ─────────────────────────────────────────────
 @app.get("/api/favorites")
-def api_favorites():
-    return {"items": _list_cards(store.list_favorites())}
+def api_favorites(ids_only: bool = False):
+    """顶栏和收藏按钮只需 ID，无需逐件载入元数据。"""
+    ids = [oid for oid in store.list_favorites() if type(oid) is int]
+    if ids_only:
+        return {"ids": ids}
+    return {"ids": ids, "items": [_saved_card(oid) for oid in ids]}
 
 
 @app.post("/api/favorites/{object_id}")
-def api_favorite_add(object_id: int):
+def api_favorite_add(object_id: ObjectID):
     return {"ok": store.add_favorite(object_id)}
 
 
@@ -449,22 +419,24 @@ def api_favorite_remove(object_id: int):
 
 
 @app.get("/api/history")
-def api_history(limit: int = 20):
+def api_history(limit: Annotated[int, Query(ge=1, le=200)] = 20):
     items = []
     for h in store.list_history(limit):
         try:
-            c = _card(met.get_object(h["id"]))
-        except Exception:
+            if type(h["id"]) is not int:
+                continue
+            c = _saved_card(h["id"])
+            c["style"] = h["style"]
+            c["time"] = time.strftime("%m-%d %H:%M", time.localtime(h["time"]))
+        except (KeyError, TypeError, ValueError, OSError, OverflowError):
             continue
-        c["style"] = h["style"]
-        c["time"] = time.strftime("%m-%d %H:%M", time.localtime(h["time"]))
         items.append(c)
     return {"items": items}
 
 
 @app.get("/api/styles")
 def api_styles():
-    return {"styles": list(render.STYLES) + ["random"]}
+    return {"styles": ["auto", *render.STYLES, "random"]}
 
 
 @app.get("/api/notes/{object_id}")
@@ -483,30 +455,86 @@ def api_notes(object_id: int, lang: str = "zh"):
                      "url": note["url"], "lang": lang}}
 
 
-# ── 一键换壁纸（本机）───────────────────────────────────────
+# ── 壁纸预览 / 应用 ─────────────────────────────────────────
+def _artwork(object_id: int, *, small: bool):
+    """预览和应用共用图片获取逻辑。只有原图的作品也可以预览。"""
+    if object_id <= 0:
+        raise HTTPException(400, "作品编号必须为正整数")
+    try:
+        info = met.get_object(object_id)
+        img_path = met.fetch_image(info, small=small)
+    except requests.RequestException as exc:
+        if exc.response is not None and exc.response.status_code == 404:
+            raise HTTPException(404, "作品或图片已下架") from exc
+        raise HTTPException(503, "暂时无法从 Met 下载作品，请检查网络后重试") from exc
+    except (OSError, ValueError) as exc:
+        raise HTTPException(500, "无法读取或保存作品缓存") from exc
+    if not img_path:
+        raise HTTPException(400, "该作品没有可用图片")
+    return info, img_path
+
+
+def _preview_size():
+    """保留主屏比例，限制长边。无显示器或缺少系统工具时仍可预览。"""
+    from platforms import get_setter
+
+    fallback = (1280, 720)
+    try:
+        width, height = get_setter().screen_size()
+        scale = 1440 / max(1440, width, height)
+        size = round(width * scale), round(height * scale)
+    except Exception:
+        # 系统命令可能不可用、超时或无法解析显示器信息。
+        return fallback
+    # 个别远程桌面会在未连接时返回极小的虚拟分辨率。
+    return size if min(size) >= 320 else fallback
+
+
+@app.get("/api/preview/{object_id}", response_class=Response)
+def api_preview(object_id: int, style: str = "auto"):
+    """用小图和真实排版引擎预览具体风格，不写成品、历史或更改桌面。"""
+    from io import BytesIO
+
+    if style != "auto" and style not in render.STYLES:
+        raise HTTPException(400, "请选择自动排版或具体的壁纸风格")
+    info, img_path = _artwork(object_id, small=True)
+    try:
+        canvas, used = render.render(info, style, _preview_size(), img_path)
+        image = BytesIO()
+        canvas.save(image, "JPEG", quality=88)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(500, "无法生成预览，请尝试其他作品或风格") from exc
+    return Response(image.getvalue(), media_type="image/jpeg",
+                    headers={"Cache-Control": "private, no-cache", "X-Wallpaper-Style": used})
+
+
 @app.post("/api/apply/{object_id}")
-def api_apply(object_id: int, style: str = "random"):
+def api_apply(object_id: int, style: str = "auto"):
     """渲染 + 设为壁纸 + 记历史。同步执行，耗时约 5-30 秒（首次下大图）。"""
     from platforms import get_setter
 
-    if style not in list(render.STYLES) + ["random"]:
+    if style not in ("auto", "random") and style not in render.STYLES:
         raise HTTPException(400, f"未知风格: {style}")
+    info, img_path = _artwork(object_id, small=False)
     try:
-        info = met.get_object(object_id)
-        img_path = met.fetch_image(info)
-        if not img_path:
-            raise HTTPException(400, "该作品没有可用图片")
         setter = get_setter()
         canvas, used = render.render(info, style, setter.screen_size(), img_path)
         os.makedirs(WP_DIR, exist_ok=True)
         out = os.path.join(WP_DIR, f"{object_id}_{used}.jpg")
         canvas.save(out, "JPEG", quality=95)
-        setter.set(out)
+        applied = setter.set(out)
+    except Exception as exc:
+        raise HTTPException(500, "壁纸生成或设置失败，请检查磁盘空间和桌面权限") from exc
+    if not applied:
+        raise HTTPException(500, "系统未能设置壁纸，请检查桌面环境和权限")
+
+    result = {"ok": True, "style": used, "title": info.get("title", ""),
+              "wallpaper": f"/media/wallpapers/{os.path.basename(out)}"}
+    try:
         store.add_history(object_id, used)
-        return {"ok": True, "style": used, "title": info.get("title", ""),
-                "wallpaper": f"/media/wallpapers/{os.path.basename(out)}"}
-    except Exception as e:
-        raise HTTPException(500, f"应用失败: {e}")
+    except OSError:
+        result["warning"] = "壁纸已应用，但历史记录未能保存"
+    return result
 
 
 # ── 图片路由（按需下载 + 缓存）──────────────────────────────
@@ -527,17 +555,14 @@ def _serve_image(object_id: int, small: bool):
 @app.get("/media/img/{name}")
 def media_img(name: str):
     """按需下载并返回缓存图。name 形如 {id}.jpg 或 {id}_small.jpg。"""
-    base = name.rsplit(".", 1)[0]
-    small = base.endswith("_small")
-    object_id = int(base[: -len("_small")] if small else base)
-    return _serve_image(object_id, small)
+    match = re.fullmatch(r"([1-9][0-9]{0,17})(_small)?\.jpg", name)
+    if not match:
+        raise HTTPException(404, "图片不存在")
+    return _serve_image(int(match[1]), bool(match[2]))
 
 
 # ── 静态资源（最后挂载，兜底）──────────────────────────────
-from starlette.staticfiles import StaticFiles as _StaticFiles
-
-
-class NoCacheStaticFiles(_StaticFiles):
+class NoCacheStaticFiles(StaticFiles):
     """给静态响应加 no-cache（开发迭代频繁，避免浏览器缓存旧版前端）。
     用子类而非 headers 参数：兼容旧版 starlette。"""
 
@@ -547,5 +572,5 @@ class NoCacheStaticFiles(_StaticFiles):
         return response
 
 
-app.mount("/media/wallpapers", NoCacheStaticFiles(directory=WP_DIR), name="wallpapers")
+app.mount("/media/wallpapers", NoCacheStaticFiles(directory=WP_DIR, check_dir=False), name="wallpapers")
 app.mount("/", NoCacheStaticFiles(directory=STATIC_DIR, html=True), name="static")

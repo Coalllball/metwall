@@ -143,7 +143,8 @@ class WindowsScheduler(Scheduler):
         self._hours = interval_hours
         log = os.path.join(user_data_dir(), "metwall", "cache", "schedule.log")
         os.makedirs(os.path.dirname(log), exist_ok=True)
-        inner = f'""{python}" "{script}" next {extra} > "{log}" 2>&1"'
+        program = f'"{python}" "{script}"' if script else f'"{python}"'
+        inner = f'"{program} next {extra} > "{log}" 2>&1"'
         tr = f"cmd /c {inner}"
         r = subprocess.run(self._cmd(tr), capture_output=True, text=True)
         return r.returncode == 0, r.stdout + r.stderr

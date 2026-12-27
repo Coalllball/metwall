@@ -4,6 +4,7 @@
 新增平台 = 实现这两个接口。
 """
 import os
+import shlex
 import sys
 from abc import ABC, abstractmethod
 
@@ -34,9 +35,14 @@ class WallpaperSetter(ABC):
 class Scheduler(ABC):
     """定时轮换调度器。"""
 
+    @staticmethod
+    def _next_argv(python, script, extra):
+        program = [python, script] if script else [python]
+        return [*program, "next", *shlex.split(extra)]
+
     @abstractmethod
-    def install(self, interval_hours, python, script):
-        """创建定时任务：每 interval_hours 小时跑一次 `python script next --style random`。"""
+    def install(self, interval_hours, python, script, extra=""):
+        """每 interval_hours 小时执行一次 next。冻结版的 script 为 None。"""
 
     @abstractmethod
     def remove(self):

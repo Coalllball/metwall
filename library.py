@@ -116,23 +116,23 @@ def seen_ids(limit=200):
     return [r[0] for r in seen_rows(limit)]
 
 
+def catalog_rows():
+    """同一快照内的目录。先取新入库的未看作品，再取最久未看的作品。"""
+    conn = _conn()
+    try:
+        return conn.execute("""
+            SELECT id, title, artist FROM works
+            ORDER BY seen, CASE WHEN seen = 0 THEN -added ELSE last_seen END, id
+        """).fetchall()
+    finally:
+        conn.close()
+
+
 def unseen_count():
     """未看过图的数量（新图供给水位）。"""
     conn = _conn()
     try:
         return conn.execute("SELECT COUNT(*) FROM works WHERE seen = 0").fetchone()[0]
-    finally:
-        conn.close()
-
-
-def seen_ids(limit=200):
-    """已看过的图：最久未看优先（LRU 循环，重现间隔 = 池子大小）。"""
-    conn = _conn()
-    try:
-        rows = conn.execute(
-            "SELECT id FROM works WHERE seen = 1 ORDER BY last_seen ASC LIMIT ?",
-            (limit,)).fetchall()
-        return [r[0] for r in rows]
     finally:
         conn.close()
 
@@ -164,25 +164,15 @@ def siblings(ids):
     conn = _conn()
     try:
         marks = ",".join("?" * len(ids))
-        rows = conn.execute(
-            f"SELECT title, artist FROM works WHERE id IN ({marks}) AND title != ''",
-            ids).fetchall()
-        keys = [(r[0], r[1]) for r in rows]
-        if not keys:
-            return []
-        # 按 (title, artist) 匹配同组
-        out = []
-        for t, a in keys:
-            if a:
-                rows = conn.execute(
-                    "SELECT id FROM works WHERE title = ? AND artist = ? AND id NOT IN (" + marks + ")",
-                    [t, a] + ids).fetchall()
-            else:
-                rows = conn.execute(
-                    "SELECT id FROM works WHERE title = ? AND id NOT IN (" + marks + ")",
-                    [t] + ids).fetchall()
-            out.extend(r[0] for r in rows)
-        return list(dict.fromkeys(out))
+        # 无署名只与无署名作品匹配，不能把同名的其他艺术家一并标记为已看。
+        rows = conn.execute(f"""
+            SELECT id FROM works
+            WHERE (title, artist) IN (
+                SELECT title, artist FROM works WHERE id IN ({marks}) AND title != ''
+            ) AND id NOT IN ({marks})
+            ORDER BY id
+        """, [*ids, *ids]).fetchall()
+        return [r[0] for r in rows]
     finally:
         conn.close()
 

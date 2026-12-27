@@ -3,9 +3,13 @@ import json
 import os
 import random
 import re
+import tempfile
 import time
+from io import BytesIO
+from urllib.parse import urlsplit
 
 import requests
+from PIL import Image
 
 from platforms.base import user_data_dir
 
@@ -44,24 +48,47 @@ def _meta_path(object_id):
     return os.path.join(META_DIR, f"{object_id}.json")
 
 
-def get_object(object_id, use_cache=True):
+def _write_cache(path, data):
+    """预热与详情页可能并行读写同一条目。完成落盘后再原子替换。"""
+    tmp = tempfile.NamedTemporaryFile(dir=os.path.dirname(path), delete=False)
+    try:
+        with tmp:
+            tmp.write(data)
+        os.replace(tmp.name, path)
+    finally:
+        if os.path.exists(tmp.name):
+            os.unlink(tmp.name)
+
+
+def get_object(object_id, use_cache=True, *, timeout=30, retries=2):
     """Fetch object detail, cached to disk. 限流时重试（Met 429 常见）。"""
     p = _meta_path(object_id)
     if use_cache and os.path.exists(p):
-        with open(p, encoding="utf-8") as f:
-            return json.load(f)
-    info = _get(f"/objects/{object_id}", retries=2)
+        try:
+            with open(p, encoding="utf-8") as f:
+                info = json.load(f)
+            if isinstance(info, dict) and info.get("objectID") == object_id:
+                return info
+        except ValueError:
+            pass  # 旧版本中断写入的缓存，重新获取
+    info = _get(f"/objects/{object_id}", timeout=timeout, retries=retries)
     os.makedirs(META_DIR, exist_ok=True)
-    with open(p, "w", encoding="utf-8") as f:
-        json.dump(info, f, ensure_ascii=False, indent=1)
+    _write_cache(p, json.dumps(info, ensure_ascii=False, indent=1).encode("utf-8"))
     return info
 
 
+def _image_url(info, small):
+    """小图缺失时与下载逻辑一致地回退到原图，缓存文件仍按用途分开。"""
+    if small and info.get("primaryImageSmall"):
+        return info["primaryImageSmall"]
+    return info.get("primaryImage") or info.get("primaryImageSmall")
+
+
 def _img_path(info, small=False):
-    url = info.get("primaryImageSmall") if small else (info.get("primaryImage") or info.get("primaryImageSmall"))
+    url = _image_url(info, small)
     if not url:
         return None
-    ext = os.path.splitext(url)[1] or ".jpg"
+    ext = os.path.splitext(urlsplit(url).path)[1] or ".jpg"
     name = f"{info['objectID']}_small" if small else f"{info['objectID']}"
     return os.path.join(IMG_DIR, f"{name}{ext}")
 
@@ -73,8 +100,7 @@ def fetch_image(info, small=False):
     存 {id}_small 文件；正式应用时用 primaryImage（高清大图），存 {id}。
     两者互不覆盖。
     """
-    url = (info.get("primaryImageSmall") if small else None) \
-        or info.get("primaryImage") or info.get("primaryImageSmall")
+    url = _image_url(info, small)
     if not url:
         return None
     p = _img_path(info, small=small)
@@ -91,8 +117,11 @@ def fetch_image(info, small=False):
             if attempt == 2:
                 raise
             time.sleep(1 + attempt)
-    with open(p, "wb") as f:
-        f.write(r.content)
+    # CDN 有时返回状态码 200 的错误页。验证后再写入，避免污染后续请求。
+    with Image.open(BytesIO(r.content)) as image:
+        image.verify()
+        ratio = round(image.width / image.height, 4)
+    _write_cache(p, r.content)
     if small:
         # 小图入库（候选池记录，带标题/作者供堆叠分组）+ 记录宽高比
         try:
@@ -101,18 +130,13 @@ def fetch_image(info, small=False):
             library.ensure([oid],
                            {oid: info.get("title") or ""},
                            {oid: info.get("artistDisplayName") or ""})
-            try:
-                from PIL import Image as _I
-                with _I.open(p) as im:
-                    library.set_ratio(info["objectID"], round(im.width / im.height, 4))
-            except Exception:
-                pass
+            library.set_ratio(oid, ratio)
         except Exception:
             pass
     return p
 
 
-def search(q, has_images=True, retries=3, artist=None):
+def search(q, has_images=True, retries=3, artist=None, *, timeout=30):
     """Return objectIDs list for a query. 失败重试 3 次（Met 偶发限流）。
 
     artist: 按艺术家/文化筛选（artistOrCulture）
@@ -122,7 +146,7 @@ def search(q, has_images=True, retries=3, artist=None):
         params["artistOrCulture"] = artist
     for attempt in range(retries):
         try:
-            data = _get("/search", params)
+            data = _get("/search", params, timeout=timeout)
             return data.get("objectIDs") or []
         except requests.RequestException:
             if attempt == retries - 1:
@@ -147,8 +171,9 @@ def cached_ids():
     ids = []
     try:
         for fn in os.listdir(IMG_DIR):
-            if fn.endswith("_small.jpg") or fn.endswith("_small.png"):
-                ids.append(int(fn.split("_")[0]))
+            match = re.fullmatch(r"([1-9][0-9]{0,17})_small\.(?:jpe?g|png|webp)", fn, re.I)
+            if match:
+                ids.append(int(match[1]))
     except OSError:
         pass
     return ids

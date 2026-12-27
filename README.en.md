@@ -27,7 +27,7 @@ Dependencies: Pillow + requests (plus FastAPI/uvicorn for `serve`). Verified on 
 ## Usage
 
 ```
-wallpaper next [--style gallery|minimal|label|...|random] [--pool all|favorites]
+wallpaper next [--style auto|random|gallery|minimal|...] [--pool all|favorites]
                [--avoid-recent N] [--no-apply]
 wallpaper browse [--count 5] [--style ...]     # interactive: Enter preview / number apply / f favorite
 wallpaper set <objectID> [--style ...]         # a specific artwork
@@ -48,49 +48,49 @@ wallpaper config [proxy_url]                   # view / set / clear config (e.g.
   `~/.local/share/metwall` (Linux) · `~/Library/Application Support/metwall` (macOS)
 - Scheduled-task log: `<data dir>/cache/schedule.log`
 
+### Automatic layout
+
+The dashboard and the CLI commands `next`, `set`, `browse` and `schedule` default to `auto`. It compares the artwork
+and display proportions. Use `--style random` for a random pick or choose a specific style such as `--style poster`.
+
+- `gallery` fills the screen when the orientations match and at least 85% of the artwork stays visible.
+- On a landscape display, `column` fits portrait or square works. A narrower landscape work can use `label` if it fits the image area.
+- `pedestal` keeps the entire image visible for very wide works or landscape works on a portrait display.
+
+When the CLI detects multiple displays, automatic mode selects and renders a layout for each one.
+History records the specific style used on the primary display.
+
 ## Web dashboard
 
-`wallpaper serve` starts a browser-based management panel (single-process FastAPI app, default http://127.0.0.1:8000):
+Run `wallpaper serve` and open the [local dashboard](http://127.0.0.1:8000). To try a layout, click
+**预览壁纸** (Preview wallpaper) on a featured artwork.
 
 ![Dashboard](docs/screenshots/dashboard.jpg)
 
-- **Masonry grid** (CSS columns — images keep their natural aspect ratio and stagger; infinite scroll triggers 1200px
-  ahead of the fold, each new batch is de-duplicated)
-- **Search / artist browsing**: keyword search in the top bar (Enter to submit) — a query matching an artist name returns
-  only that artist's works; click an artist name on a detail page to see all of their works
-- **A SQLite image library drives the candidate feed** (modeled on Pinterest / Xiaohongshu feeds):
-  - unseen first (newly ingested works rank at the top); seen works ordered by **longest-unseen-first** (an LRU cycle —
-    after viewing one image it won't reappear until every other image has had a turn)
-  - **department shuffling**: the largest department group is split into even segments and separated by other
-    departments (measured: max 3 consecutive works from the same department)
-  - **low-water restocking**: when the unseen pool drops below 60, a background job fetches more
-  - the frontend reports `seen` in batches after render (with a `last_seen` timestamp)
-- **Warm start**: `serve` tops the cache pool up to 24 works on boot (reusing the seed pack and existing cache with zero
-  network calls; only the shortfall is fetched)
-- Hover a card and hit ♥ to favorite; detail drawer: lazy-loaded full image + full metadata + link to the official page
-- **One-click apply**: pick a style in the detail drawer → set as wallpaper → applied locally immediately and recorded
-  in history
-- Left panel: favorites management and history browsing (time + style)
-- **Artwork notes**: Chinese/English toggle inside the detail drawer (Wikipedia multilingual summary first, Met's own
-  page text as fallback; hidden automatically on failure so browsing is never blocked)
-- API: `/api/search`, `/api/candidates`, `/api/seen`, `/api/prefetch`, `/api/work/{id}`, `/api/favorites`,
-  `/api/history`, `/api/styles`, `/api/notes/{id}?lang=zh|en`, `/api/apply/{id}?style=...`,
-  `/media/img/{id}[_small].jpg` (downloaded and cached on demand)
-- Image routes download on demand; thumbnails (`_small`) and full-resolution images are cached as separate files and
-  never overwrite each other
-- Met's API rate-limits occasionally: searches retry 3 times automatically, the candidates endpoint returns 503 with a
-  message
+- **Discover** offers masonry and grid views. Filter the loaded works by landscape, portrait or square format.
+  Your browser remembers the layout and light or dark theme.
+- **Search** by title, artist or local object ID. Press `/` to focus the search box, `Enter` to submit and `Esc` to clear it.
+  Local matches appear first, followed by results from The Met. Click an artist's name in the details to search for more.
+- **Artwork details** include collection data, notes in Chinese and English when available, and a link to The Met.
+  Works with the same title and artist are grouped together. Press `←` / `→` or swipe to browse the group and `Esc` to close.
+- **Wallpaper preview** automatically fits a thumbnail to the primary display's aspect ratio. Choose any of the nine
+  styles, try a random pick or compare with the original. Only **设为壁纸** (Set wallpaper)
+  changes the desktop of the computer running the dashboard.
+- **Favorites** collects the works you mark with a heart. **History** shows the time and style of recent wallpapers.
+  Open an entry to preview that style again. Returning to Discover restores your position and orientation filter.
 
-### Seed pack (pre-bundled, so first run shows images instantly)
+### Cache and offline browsing
 
-```
-wallpaper seed --count 24    # pre-download works (metadata + thumbnails) into seed/
-```
+On startup, the dashboard copies missing artwork records and thumbnails from `seed/` to the data directory.
+Browse, search and preview the local collection while new works download in the background.
+When there are no new works, the shuffle button rearranges the current selection.
 
-- `seed/` ships with the repository and the release packages; on first `serve` it is initialized into the data
-  directory so the masonry grid has images right away
-- Downloaded works automatically join the local cache pool and are returned first by the candidates endpoint (no extra
-  logic needed)
+Viewing the original or applying a wallpaper downloads the full image on demand. Full images and thumbnails
+are cached separately. The first full image download needs an internet connection. Developers can add works
+to the source tree's `seed/` directory with `wallpaper seed --count 24`.
+
+See the [API docs](http://127.0.0.1:8000/docs) while the server is running.
+`GET /api/preview/{id}?style=gallery` returns a JPEG preview and leaves history unchanged.
 
 ### LAN sharing
 
@@ -98,7 +98,8 @@ wallpaper seed --count 24    # pre-download works (metadata + thumbnails) into s
 wallpaper serve --host 0.0.0.0
 ```
 
-The LAN address is printed on startup; Windows Firewall may block inbound traffic — run the suggested allow command.
+The server prints the LAN address on startup. Anyone with access can change this computer's wallpaper
+and favorites, so share only on trusted networks.
 
 ### Proxy configuration for artwork notes
 
@@ -150,10 +151,9 @@ python tools/preview.py --style pedestal --size 1080x1920
 | macOS | ✅ verified in CI | ✅ verified in CI (osascript succeeds) | ⚠️ not confirmed (LaunchAgent) |
 | Linux | ✅ verified in CI | ⚠️ not confirmed (gsettings / plasma-apply / feh) | ⚠️ not confirmed (crontab) |
 
-Composing is exercised on all three platforms by CI on every push, and macOS wallpaper *setting* now passes on a real
-macOS runner. Linux wallpaper setting is implemented but unproven — if it misbehaves,
-`python tools/doctor.py --apply` prints exactly which step fails. Adding a platform = implement `WallpaperSetter` and
-`Scheduler` under `platforms/`.
+Linux supports light and dark GNOME backgrounds, KDE Plasma, and selected X11 window managers via feh.
+Other Wayland desktops can still render images. macOS requires permission to control System Events.
+See the [project checklist](PROGRESS.md) for verification status.
 
 ## Fonts
 
@@ -175,15 +175,15 @@ refusing to finish if any metric drifts.
 
 ```
 pip install -e ".[web,dev]"
-pytest tests/ -v                # offline: renders every style from seed/ — no network
+python -m pytest tests/ -v      # offline tests for rendering, dashboard APIs, cache and storage
 python tools/doctor.py          # environment + platform capability report
 python tools/doctor.py --apply  # also really tries to set a wallpaper
 python tools/preview.py         # render every style to preview/
 bash platforms/tools/build.sh   # compile multiwallpaper.exe (per-monitor wallpapers, Windows)
 ```
 
-CI runs the render suite on Windows, macOS and Linux for every push. A separate job attempts a real wallpaper change on
-a macOS runner and posts the outcome to the job summary — macOS support is tracked there rather than assumed.
+On Windows, macOS and Linux, CI installs the wheel, checks the dashboard files and seed pack, then runs the tests.
+Ubuntu checks wallpaper pixels on landscape and portrait Xvfb displays. A separate macOS job checks the wallpaper path after applying it.
 
 ## Architecture
 

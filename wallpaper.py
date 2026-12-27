@@ -1,7 +1,7 @@
 """Met Museum 艺术壁纸 CLI（跨平台：Windows / Linux / macOS）。
 
 用法:
-  python wallpaper.py next [--style gallery|minimal|label|random] [--no-apply]
+  python wallpaper.py next [--style auto|gallery|minimal|label|random] [--no-apply]
   python wallpaper.py set <objectID> [--style ...] [--no-apply]
   python wallpaper.py search <关键词>
   python wallpaper.py schedule --install --every 4     # 每4小时自动换
@@ -50,6 +50,7 @@ def make_wallpaper(info, style):
     ms = monitors()
     if len(ms) > 1:
         paths = []
+        primary = None
         for i, m in enumerate(ms):
             s = (m["w"], m["h"])
             canvas, used_style = render.render(info, style, s, img_path)
@@ -57,9 +58,10 @@ def make_wallpaper(info, style):
             out = os.path.join(OUT_DIR, f"{info['objectID']}_{used_style}_{tag}.jpg")
             canvas.save(out, "JPEG", quality=95)
             paths.append((tag, out))
+            if m["primary"] or primary is None:
+                primary = out, used_style
         # 主屏应用（每屏独立设置待 COM 环境支持，见 set_multi）
-        primary = next(p for p in paths if p[0] == "主")
-        return paths, primary[1], used_style
+        return paths, *primary
 
     canvas, used_style = render.render(info, style, size, img_path)
     out = os.path.join(OUT_DIR, f"{info['objectID']}_{used_style}.jpg")
@@ -78,18 +80,33 @@ def print_info(info):
     print(f"  详情: {s['url']}")
 
 
-def apply_or_report(paths, out, used, no_apply):
+def apply_or_report(paths, out, used, no_apply, object_id):
+    """只在桌面设置成功后记录实际风格。返回本次命令是否成功。"""
     if no_apply:
         if paths:
             for tag, p in paths:
-                print(f"  已生成（未应用）[{tag}屏]: {p}  [风格: {used}]")
+                print(f"  已生成（未应用）[{tag}屏]: {p}")
         else:
             print(f"\n已生成（未应用）: {out}  [风格: {used}]")
-    else:
+        return True
+
+    try:
         ok = setter.set(out)
-        print(f"\n[风格: {used}] 壁纸已{'应用' if ok else '应用失败'}: {out}")
-        if paths and len(paths) > 1:
-            print(f"  另生成 {len(paths) - 1} 张副屏版（每屏分辨率独立渲染）")
+    except Exception as exc:
+        print(f"壁纸应用失败: {exc}。已生成的文件: {out}", file=sys.stderr)
+        return False
+    if not ok:
+        print(f"壁纸应用失败，请检查桌面环境和权限。已生成的文件: {out}", file=sys.stderr)
+        return False
+
+    try:
+        store.add_history(object_id, used)
+    except OSError as exc:
+        print(f"历史记录未能保存: {exc}", file=sys.stderr)
+    print(f"\n[风格: {used}] 壁纸已应用: {out}")
+    if paths and len(paths) > 1:
+        print(f"  另生成 {len(paths) - 1} 张副屏版（每屏分辨率独立渲染）")
+    return True
 
 
 def cmd_next(args):
@@ -98,7 +115,8 @@ def cmd_next(args):
     print("随机命中:")
     print_info(info)
     paths, out, used = make_wallpaper(info, args.style)
-    apply_or_report(paths, out, used, args.no_apply)
+    if not apply_or_report(paths, out, used, args.no_apply, info["objectID"]):
+        raise SystemExit(1)
 
 
 def _pick_artwork(args):
@@ -127,7 +145,8 @@ def cmd_set(args):
     info = met.get_object(args.object_id)
     print_info(info)
     paths, out, used = make_wallpaper(info, args.style)
-    apply_or_report(paths, out, used, args.no_apply)
+    if not apply_or_report(paths, out, used, args.no_apply, info["objectID"]):
+        raise SystemExit(1)
 
 
 def cmd_search(args):
@@ -212,10 +231,8 @@ def cmd_browse(args):
                     except RuntimeError as e:
                         print(f"  生成失败: {e}")
                         continue
-                    setter.set(out)
-                    store.add_history(target["objectID"], used)
-                    print(f"  ✓ 已应用 [风格:{used}]: {met.summarize(target)['title']}")
-                    return
+                    if apply_or_report(paths, out, used, False, target["objectID"]):
+                        return
                 else:
                     print("  无效输入")
         print("\n本批看完，拉下一批...")
@@ -359,11 +376,12 @@ def cmd_schedule(args):
         print((f"已卸载定时任务" if ok else f"卸载失败: {msg}") + f"（{scheduler.status()}）")
         return
     if args.install:
-        if not args.every:
-            sys.exit("--install 需要 --every N（小时）")
+        if args.every <= 0:
+            sys.exit("--every 必须是正整数（小时）")
         extra = f"--style {args.style} --pool {args.pool} --avoid-recent {args.avoid_recent}"
-        ok, msg = scheduler.install(args.every, sys.executable,
-                                    os.path.abspath(__file__), extra=extra)
+        # 冻结版直接执行程序，不能把临时解包目录中的脚本路径当成子命令。
+        script = None if getattr(sys, "frozen", False) else os.path.abspath(__file__)
+        ok, msg = scheduler.install(args.every, sys.executable, script, extra=extra)
         print((f"已安装定时任务" if ok else f"安装失败: {msg}")
               + f"，每 {args.every} 小时自动换一张"
               + f"（风格 {args.style}，池 {args.pool}，防重复 {args.avoid_recent} 条）"
@@ -377,10 +395,12 @@ def main():
     ap = argparse.ArgumentParser(description="Met Museum 艺术壁纸（跨平台）")
     sub = ap.add_subparsers(dest="cmd")
 
+    def add_style(parser):
+        parser.add_argument("--style", default="auto", choices=["auto", *render.STYLES, "random"],
+                            help="默认 auto，按画作和屏幕比例排版。可指定风格或选择 random")
+
     p = sub.add_parser("next", help="随机拉一件作品并设为壁纸")
-    p.add_argument("--style", default="random",
-                   choices=list(render.STYLES) + ["random"],
-                   help="排版风格（默认 random）")
+    add_style(p)
     p.add_argument("--pool", default="all", choices=["all", "favorites"],
                    help="作品池：all 随机 / favorites 收藏池（默认 all）")
     p.add_argument("--avoid-recent", type=int, default=0,
@@ -390,7 +410,7 @@ def main():
 
     p = sub.add_parser("set", help="按 objectID 指定作品")
     p.add_argument("object_id", type=int)
-    p.add_argument("--style", default="random", choices=list(render.STYLES) + ["random"])
+    add_style(p)
     p.add_argument("--no-apply", action="store_true")
     p.set_defaults(fn=cmd_set)
 
@@ -400,9 +420,7 @@ def main():
 
     p = sub.add_parser("browse", help="交互浏览候选（预览/应用/收藏）")
     p.add_argument("--count", type=int, default=5, help="每批候选数（默认5）")
-    p.add_argument("--style", default="random",
-                   choices=list(render.STYLES) + ["random"],
-                   help="应用时的排版风格（默认 random）")
+    add_style(p)
     p.set_defaults(fn=cmd_browse)
 
     p = sub.add_parser("favorite", help="收藏管理")
@@ -434,8 +452,7 @@ def main():
     p = sub.add_parser("schedule", help="定时自动换壁纸")
     p.add_argument("--install", action="store_true", help="安装定时任务")
     p.add_argument("--every", type=int, default=4, help="间隔小时数（默认4）")
-    p.add_argument("--style", default="random", choices=list(render.STYLES) + ["random"],
-                   help="轮换风格（默认 random）")
+    add_style(p)
     p.add_argument("--pool", default="all", choices=["all", "favorites"],
                    help="轮换作品池（默认 all）")
     p.add_argument("--avoid-recent", type=int, default=0,

@@ -9,7 +9,7 @@ import os
 import sys
 
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
@@ -56,6 +56,40 @@ def test_bundled_fonts_actually_draw():
 
 
 # ── 渲染 ────────────────────────────────────────────────────
+@pytest.mark.parametrize("size", [(1280, 720), (360, 640)])
+def test_cover_keeps_existing_framing(sample, size):
+    """与先缩放再裁剪的旧结果对照，仅允许重采样产生的微小舍入差异。"""
+    with Image.open(sample[1]) as src:
+        img = src.convert("RGB")
+    w, h = size
+    scale = max(w / img.width, h / img.height)
+    full = img.resize((int(img.width * scale + 0.5), int(img.height * scale + 0.5)),
+                      Image.LANCZOS)
+    x, y = (full.width - w) // 2, (full.height - h) // 2
+    expected = full.crop((x, y, x + w, y + h))
+    delta = ImageChops.difference(render.cover(img, size), expected)
+    assert max(hi for lo, hi in delta.getextrema()) <= 2
+
+
+@pytest.mark.parametrize("source", [(10000, 20), (20, 10000)])
+def test_cover_does_not_upscale_entire_scroll(monkeypatch, source):
+    img = Image.new("RGB", source, "black")
+    x, y = img.width // 2, img.height // 2
+    ImageDraw.Draw(img).rectangle((x - 5, y - 5, x + 5, y + 5), fill="white")
+    size = (1280, 720)
+    resize = img.resize
+
+    def bounded_resize(target, *args, **kwargs):
+        assert target == size  # 在任何意外的大图分配前失败
+        return resize(target, *args, **kwargs)
+
+    monkeypatch.setattr(img, "resize", bounded_resize)
+    result = render.cover(img, size)
+    assert result.size == size
+    assert result.getpixel((640, 360)) == (255, 255, 255)
+    assert result.getpixel((0, 0)) == (0, 0, 0)
+
+
 @pytest.mark.parametrize("style", ALL_STYLES)
 def test_style_renders(style, sample):
     info, img = sample
@@ -112,3 +146,15 @@ def test_multiline_metadata_does_not_crash(sample):
     for style in ALL_STYLES:
         canvas, _ = render.render(nasty, style, (1920, 1080), img)
         assert canvas.size == (1920, 1080)
+
+
+def test_wrap_text_prefers_whole_words():
+    font = render._font("serif_bold", 28)
+    draw = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    width = draw.textlength("Wheat Field with Cyp", font=font)
+    assert render.wrap_text(draw, "Wheat Field with Cypresses", font, width) == [
+        "Wheat Field with", "Cypresses"]
+    long_word = "ABCDEFGHIJKLMNOP"
+    lines = render.wrap_text(draw, long_word, font, 60)
+    assert len(lines) > 1 and "".join(lines) == long_word
+    assert all(draw.textlength(line, font=font) <= 60 for line in lines)

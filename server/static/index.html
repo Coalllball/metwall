@@ -1,60 +1,162 @@
 <!DOCTYPE html>
-<html lang="zh">
+<html lang="zh-CN">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Met Wallpaper · 艺术壁纸库</title>
-<link rel="stylesheet" href="/style.css">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Met Wallpaper · 艺术壁纸库</title>
+  <script>
+    const preference = matchMedia("(prefers-color-scheme: dark)");
+    let theme;
+    try { theme = localStorage.getItem("metwall-theme"); } catch {}
+    document.documentElement.dataset.theme = ["light", "dark"].includes(theme)
+      ? theme : (preference.matches ? "dark" : "light");
+  </script>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath fill='%23be1735' d='M0 0h40v40H0z'/%3E%3Ctext fill='white' font-family='serif' font-size='32' x='6' y='31'%3EM%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
 </head>
 <body>
 <header class="topbar">
-  <div class="brand">
-    <span class="logo">MET</span>
-    <div>
-      <h1>艺术壁纸库</h1>
-      <p class="sub">The Metropolitan Museum of Art · Open Access</p>
-    </div>
-  </div>
-  <div class="actions">
-    <span id="count" class="count"></span>
-    <input id="searchBox" class="search-box" type="text" placeholder="搜索作品 / 艺术家…">
-    <button id="themeBtn" class="btn ghost icon" title="切换深浅色">☾</button>
-    <button id="favBtn" class="btn ghost">♥ 收藏 <span id="favCount">0</span></button>
-    <button id="histBtn" class="btn ghost">历史</button>
-    <button id="refresh" class="btn">换一批</button>
+  <div class="wrap bar">
+    <a class="brand" href="#" aria-label="Met Wallpaper 首页">
+      <span class="logo" aria-hidden="true">THE<br>MET</span>Met Wallpaper
+    </a>
+    <nav aria-label="主导航">
+      <a href="#" data-view="explore"><svg><use href="/icons.svg#explore"/></svg>发现</a>
+      <a href="#favorites" data-view="favorites"><svg><use href="/icons.svg#heart"/></svg>我的收藏<span id="favCount" hidden></span></a>
+      <a href="#history" data-view="history"><svg><use href="/icons.svg#history"/></svg>历史记录</a>
+    </nav>
+    <form role="search" id="search">
+      <button id="searchButton" type="submit" aria-label="搜索"><svg><use href="/icons.svg#search"/></svg></button>
+      <input id="searchBox" type="search" maxlength="200" placeholder="搜索作品、艺术家" aria-label="搜索作品、艺术家" autocomplete="off" enterkeyhint="search">
+      <kbd>/</kbd>
+      <button id="clear" type="button" aria-label="清除搜索" hidden><svg><use href="/icons.svg#close"/></svg></button>
+    </form>
+    <button id="themeBtn" class="round" aria-label="切换主题">
+      <svg class="moon"><use href="/icons.svg#moon"/></svg>
+      <svg class="sun"><use href="/icons.svg#sun"/></svg>
+    </button>
   </div>
 </header>
 
-<main id="grid" class="grid"></main>
-<div id="loading" class="loading">
-  <div class="spinner"></div>
-  <span>正在从大都会取画…</span>
-</div>
-<div id="end" class="end hidden">到底了，点「换一批」继续逛</div>
-
-<!-- 左侧面板：收藏 / 历史 -->
-<div id="panel" class="panel hidden">
-  <div class="panel-backdrop" id="panelBackdrop"></div>
-  <aside class="panel-side" id="panelSide">
-    <div class="panel-tabs">
-      <button class="tab active" data-tab="fav">♥ 收藏</button>
-      <button class="tab" data-tab="hist">历史</button>
+<main class="wrap">
+  <section id="feature" aria-label="馆藏精选" aria-roledescription="轮播" hidden>
+    <img id="cover" alt="" fetchpriority="high">
+    <div class="feature-info">
+      <div class="eyebrow"><svg><use href="/icons.svg#spark"/></svg>馆藏精选</div>
+      <div aria-live="polite" aria-atomic="true">
+        <h1 id="featureTitle" lang="en"></h1>
+        <p id="byline"></p>
+      </div>
+      <div class="feature-actions">
+        <button id="preview" class="button"><svg><use href="/icons.svg#monitor"/></svg>预览壁纸</button>
+        <button id="save" class="round fav" aria-label="收藏"><svg><use href="/icons.svg#heart"/></svg></button>
+      </div>
     </div>
-    <div id="panelBody" class="panel-body"></div>
-  </aside>
-</div>
+    <div class="arrows">
+      <span id="position"></span>
+      <button class="round" id="previous" aria-label="上一件精选"><svg><use href="/icons.svg#left"/></svg></button>
+      <button class="round" id="next" aria-label="下一件精选"><svg><use href="/icons.svg#right"/></svg></button>
+    </div>
+  </section>
 
-<!-- 详情抽屉 -->
-<div id="drawer" class="drawer hidden">
-  <div class="drawer-backdrop" id="drawerBackdrop"></div>
-  <aside class="drawer-panel" id="drawerPanel">
-    <button class="drawer-close" id="drawerClose">×</button>
-    <div id="detail" class="detail"></div>
-  </aside>
-</div>
+  <section aria-labelledby="heading" class="collection">
+    <div class="toolbar">
+      <div class="heading"><h2 id="heading">探索馆藏</h2><span id="count" aria-live="polite"></span></div>
+      <div class="tools">
+        <label class="filter">
+          <select id="orientation" aria-label="按画幅筛选已加载的作品">
+            <option value="all">全部画幅</option>
+            <option value="landscape">横幅</option>
+            <option value="portrait">竖幅</option>
+            <option value="square">方幅</option>
+          </select>
+          <svg><use href="/icons.svg#down"/></svg>
+        </label>
+        <div class="switch" role="group" aria-label="浏览布局">
+          <button data-layout="masonry" aria-label="瀑布流" title="瀑布流"><svg><use href="/icons.svg#masonry"/></svg></button>
+          <button data-layout="grid" aria-label="网格" title="网格"><svg><use href="/icons.svg#grid"/></svg></button>
+        </div>
+        <button id="refresh" class="button"><svg><use href="/icons.svg#shuffle"/></svg>换一批</button>
+        <a class="button secondary" href="#" id="back" hidden>返回发现</a>
+      </div>
+    </div>
+    <p id="notice" role="status" hidden></p>
+    <div id="grid"></div>
+    <div id="feedback" role="status" hidden>
+      <span class="spinner" hidden></span>
+      <span id="message"></span>
+      <button id="retry" class="button secondary" hidden></button>
+    </div>
+  </section>
+</main>
 
-<div id="toast" class="toast hidden"></div>
+<template id="cardTemplate">
+  <article class="card">
+    <button class="art">
+      <span class="picture">
+        <img loading="lazy" alt="">
+        <span class="stack" hidden><svg><use href="/icons.svg#layers"/></svg><span></span></span>
+        <span class="img-error" hidden>图片不可用，查看详情</span>
+      </span>
+      <span class="title" lang="en"></span>
+      <span class="caption"></span>
+      <span class="record" hidden></span>
+    </button>
+    <button class="round fav"><svg><use href="/icons.svg#heart"/></svg></button>
+  </article>
+</template>
 
-<script src="/app.js"></script>
+<dialog id="drawer" aria-labelledby="detailTitle">
+  <div class="dialog-top">
+    <span id="sectionName">作品详情</span>
+    <button class="round" id="drawerClose" aria-label="关闭详情" autofocus><svg><use href="/icons.svg#close"/></svg></button>
+  </div>
+  <div id="detailState" role="status"></div>
+  <div id="detail" hidden>
+    <div class="viewer">
+      <div class="stage">
+        <img id="detailImg" alt="">
+        <span id="imgState" role="status"></span>
+        <button id="imgRetry" class="button secondary" hidden>重新加载</button>
+        <div id="series" hidden>
+          <button id="gPrev" class="round" aria-label="系列上一件"><svg><use href="/icons.svg#left"/></svg></button>
+          <span id="gIdx"></span>
+          <button id="gNext" class="round" aria-label="系列下一件"><svg><use href="/icons.svg#right"/></svg></button>
+        </div>
+      </div>
+      <div class="switch" role="group" aria-label="查看方式">
+        <button id="original">原作</button>
+        <button id="showPreview">壁纸预览</button>
+      </div>
+    </div>
+    <div class="details">
+      <div class="work-name">
+        <h2 id="detailTitle" lang="en"></h2>
+        <button id="dfavBtn" class="round fav"><svg><use href="/icons.svg#heart"/></svg></button>
+      </div>
+      <button id="artistLink"></button><span id="date"></span>
+      <div class="style-line">
+        <h3>壁纸风格</h3>
+        <button id="random"><svg><use href="/icons.svg#shuffle"/></svg>随机风格</button>
+      </div>
+      <div id="styles" role="group" aria-label="选择壁纸风格"></div>
+      <p id="styleHint"></p>
+      <button class="button" id="applyBtn"><svg><use href="/icons.svg#monitor"/></svg><span>设为壁纸</span></button>
+      <p id="dstatus" role="status"></p>
+      <dl id="meta"></dl>
+      <a id="source" target="_blank" rel="noopener noreferrer">在 Met 查看藏品<svg><use href="/icons.svg#external"/></svg></a>
+      <section id="notes" hidden>
+        <div class="style-line"><h3>作品简介</h3>
+          <div class="switch"><button data-lang="zh">中文</button><button data-lang="en">English</button></div>
+        </div>
+        <p id="notesText"></p>
+        <a id="notesSrc" target="_blank" rel="noopener noreferrer">阅读原文<svg><use href="/icons.svg#external"/></svg></a>
+      </section>
+    </div>
+  </div>
+  <div id="dialogToast" class="toast" role="status" hidden></div>
+</dialog>
+<div id="toast" class="toast" role="status" hidden></div>
 </body>
 </html>

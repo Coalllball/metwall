@@ -26,7 +26,7 @@ pip install -e ".[web]"     # [web] 装上 dashboard 需要的 FastAPI + uvicorn
 ## 用法
 
 ```
-wallpaper next [--style gallery|minimal|label|...|random] [--pool all|favorites]
+wallpaper next [--style auto|random|gallery|minimal|...] [--pool all|favorites]
                [--avoid-recent N] [--no-apply]
 wallpaper browse [--count 5] [--style ...]     # 交互浏览：Enter预览/数字应用/f收藏
 wallpaper set <objectID> [--style ...]         # 指定作品
@@ -46,36 +46,35 @@ wallpaper config [代理地址]                     # 查看/设置/清除配置
 - 数据目录（缓存/日志/成品/收藏/历史）：`%LOCALAPPDATA%\metwall`（Win）/ `~/.local/share/metwall`（Linux）/ `~/Library/Application Support/metwall`（macOS）
 - 定时任务日志：`<数据目录>/cache/schedule.log`
 
+### 自动排版
+
+面板和 CLI 的 `next`、`set`、`browse`、`schedule` 默认使用 `auto`，按画作与屏幕的比例选风格。用 `--style random` 随机选择，或用 `--style poster` 等指定风格。
+
+- 画作与屏幕方向一致，铺满后能保留至少 85% 的画面时，选 `gallery`。
+- 横屏上，竖幅或方幅选 `column`。略窄的横幅适合展签图片区时，选 `label`。
+- 超宽画作或竖屏上的横幅选 `pedestal`，完整保留画面。
+
+CLI 检测到多台显示器时，自动模式会为每块屏幕分别选风格并出图。历史记录保存主屏实际使用的风格。
+
 ## Web dashboard
 
-`wallpaper serve` 启动浏览器管理面板（FastAPI 单体，默认 http://127.0.0.1:8000）：
+运行 `wallpaper serve`，在浏览器打开 [本地面板](http://127.0.0.1:8000)。先在「馆藏精选」点「预览壁纸」，就能试排版。
 
 ![管理面板](docs/screenshots/dashboard.jpg)
 
-- **瀑布流**网格（CSS columns，图片自然比例错落；滚动提前 1200px 触发加载、换一批去重）
-- **搜索 / 艺术家浏览**：顶栏关键词搜索（回车）；搜索词命中艺术家名时只返回该艺术家的作品；详情页点艺术家名可看其全部作品
-- **图片库（SQLite）驱动候选**（对标 Pinterest/小红书信息流）：
-  - unseen 优先（新入库排最前）；seen 按**最久未看优先**（LRU 循环——看过一张图，要等其他图轮过一遍才重现）
-  - **同部门打散**：最大组均匀切段 + 其他部门作分隔符（实测同部门最大连续 3 封顶）
-  - **水位补货**：unseen 池 < 60 时后台自动拉新入库，新图持续供给
-  - 前端渲染后批量上报 seen（last_seen 时间戳）
-- **服务预热**：serve 启动时确保缓存池达 24 件（seed 包/历史缓存直接复用，零网络，仅不足时补缺口）
-- 卡片悬停 ♥ 收藏，详情抽屉：大图懒加载 + 完整元数据 + 官网链接
-- **一键换壁纸**：详情里选风格 → 设为壁纸 → 本机立即应用并记历史
-- 左侧面板：收藏管理（含取消）、历史回看（时间 + 风格）
-- **作品简介**：详情抽屉内中文/English 切换（Wikipedia 多语言摘要优先，Met 官网正文兜底；失败自动隐藏，不阻塞浏览）
-- API：`/api/search`、`/api/candidates`、`/api/seen`、`/api/prefetch`、`/api/work/{id}`、`/api/favorites`、`/api/history`、`/api/styles`、`/api/notes/{id}?lang=zh|en`、`/api/apply/{id}?style=...`、`/media/img/{id}[_small].jpg`（按需下载+缓存）
-- 图片路由按需下载，缩略图（`_small`）与高清大图分文件缓存，互不覆盖
-- Met API 偶发限流：搜索自动重试 3 次，候选接口返回 503 带提示
+- **发现**支持瀑布流和网格。可按横幅、竖幅或方幅筛选已加载的作品。浏览器会记住布局和深浅色偏好。
+- **搜索**可按标题、艺术家或本地作品编号查找。按 `/` 聚焦搜索框，按 `Enter` 提交，按 `Esc` 清空。结果先显示本地命中，再补充 Met 在线馆藏。点详情中的艺术家姓名可继续搜索。
+- **作品详情**提供馆藏资料、中英文简介和 Met 原页。同名同作者的作品合并为一组，在详情中按 `←` / `→` 或左右滑动切换。按 `Esc` 关闭详情。
+- **壁纸预览**默认按主屏比例自动排版。可手动切换九种风格、随机选一种，或切回「原作」对照。预览使用缩略图，只有点击「设为壁纸」才会更改运行面板服务的电脑桌面。
+- **我的收藏**汇总点过爱心的作品。**历史记录**显示最近应用的时间和风格，点开可按当时的风格再次预览。返回「发现」时会恢复本次浏览的位置和画幅筛选。
 
-### 种子包（随仓库/安装包分发，首用秒开）
+### 缓存与离线浏览
 
-```
-wallpaper seed --count 24    # 预下载作品（meta + 小图）到 seed/ 目录
-```
+面板启动时，会从随包提供的 `seed/` 复制本地尚未缓存的作品资料和缩略图。已有馆藏可立即浏览、搜索和预览，后台会从 Met 补充新作。没有新作品时，「换一批」会重新排列当前作品。
 
-- seed/ 随仓库与发布包一起分发；首用用户启动 serve 时自动初始化进数据目录，瀑布流直接有图
-- 已下载作品自动进入本地缓存池，candidates 优先返回（无需额外逻辑）
+查看「原作」或设置壁纸时会按需下载高清图。高清图与缩略图分开缓存，首次获取高清图需要联网。开发者可运行 `wallpaper seed --count 24` 向源码中的 `seed/` 补充素材。
+
+完整接口见服务启动后的 [API 文档](http://127.0.0.1:8000/docs)。`GET /api/preview/{id}?style=gallery` 返回 JPEG 预览，不会写入历史。
 
 ### 局域网共享
 
@@ -83,7 +82,7 @@ wallpaper seed --count 24    # 预下载作品（meta + 小图）到 seed/ 目�
 wallpaper serve --host 0.0.0.0
 ```
 
-启动时自动打印局域网地址；Windows 防火墙可能拦截入站，按提示执行放行命令。
+启动时会打印局域网地址。能访问面板的人也能更改这台电脑的壁纸和收藏，请只在可信网络中共享。
 
 ### 作品简介的代理配置
 
@@ -134,9 +133,8 @@ python tools/preview.py --style pedestal --size 1080x1920
 | macOS | ✅ CI 实测 | ✅ CI 实测（osascript 返回成功） | ⚠️ 未确认（LaunchAgent） |
 | Linux | ✅ CI 实测 | ⚠️ 未确认（gsettings / plasma-apply / feh） | ⚠️ 未确认（crontab） |
 
-出图在三平台每次提交都由 CI 验证；macOS 的设壁纸也已在 CI 真机跑通。Linux 的设壁纸仍是"已实现但未
-证实"——不生效时跑 `python tools/doctor.py --apply`，它会打印卡在哪一步。新增平台 = 在
-`platforms/` 实现 `WallpaperSetter` 和 `Scheduler` 两个接口。
+Linux 支持 GNOME 深浅色背景、KDE Plasma 和部分 X11 窗口管理器（feh）。未知的 Wayland
+桌面可生成图片。macOS 需要允许应用控制 System Events。验证范围和当前结果见[项目进度](PROGRESS.md)。
 
 ## 字体
 
@@ -156,15 +154,14 @@ python tools/preview.py --style pedestal --size 1080x1920
 
 ```
 pip install -e ".[web,dev]"
-pytest tests/ -v                # 离线：用 seed 素材渲染全部风格，不联网
+python -m pytest tests/ -v      # 离线测试渲染、面板 API、缓存和收藏历史
 python tools/doctor.py          # 环境 + 平台能力体检
 python tools/doctor.py --apply  # 并真实尝试设置一次壁纸
 python tools/preview.py         # 全部风格出图到 preview/
 bash platforms/tools/build.sh   # 编译 multiwallpaper.exe（每屏独立壁纸，Windows）
 ```
 
-CI 每次提交在 Windows / macOS / Linux 上跑渲染测试；另有一个 job 在真实 macOS runner 上尝试换壁纸并把结果
-写进 job summary——macOS 支持状态在那里追踪，而不是靠假设。
+CI 在三平台安装 wheel 并检查静态文件、种子包和测试。Ubuntu 通过 Xvfb 在横屏和竖屏上设置并回读像素，macOS 在独立任务中设置并核对壁纸路径。
 
 ## 架构
 
