@@ -28,7 +28,7 @@
 | 7 | ✅ 完成 | 面板自动预览与手动覆盖 | Chrome 已验证自动识别为展签、九种手选风格、随机与历史回看。桌面调用使用模拟对象验证。 |
 | 8 | ✅ 完成 | macOS 适配 | 已实现主屏旋转和 Retina、AppKit 与 System Events 路径回读、LaunchAgent 更新与回滚。17 项模拟测试通过。 |
 | 9 | ✅ 完成 | Linux 适配 | 已实现 X11 与 Wayland 尺寸检测、GNOME 双键、KDE 和 feh 分流，桌面与排程模拟测试通过。托管验证见第 13 项。 |
-| 10 | ✅ 完成 | 托管环境验证配置 | 已配置独立 Ubuntu Xvfb 横竖屏回读，以及 macOS 主屏设置与路径验证。 |
+| 10 | ✅ 完成 | 托管环境验证配置 | 已配置 Ubuntu Xvfb 横竖屏回读和 macOS 主屏路径验证。手动运行 CI 时可勾选 macOS 15 Intel 单独复测，失败会记录图形会话诊断。 |
 | 11 | ✅ 完成 | 整体验收与文档 | 旧版和新版依赖各通过 157 项测试。已复测浏览器流程、更新中英文文档和截图。 |
 | 12 | ✅ 完成 | 独立测试分支 | 已推送 ux/auto-layout-qa，保留 main 和 v0.1.0 不变。 |
 | 13 | ✅ 完成 | Linux 托管验证 | [Ubuntu 24.04 · Python 3.9](https://github.com/Coalllball/metwall/actions/runs/52088615680/job/161061799216) 和 [Ubuntu 26.04 · 3.12](https://github.com/Coalllball/metwall/actions/runs/52088615680/job/161061799227) 各通过 157 项测试。Xvfb 横竖屏用 feh 换画 4 次，截图像素比对全部通过。 |

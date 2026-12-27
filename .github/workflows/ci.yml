@@ -5,13 +5,19 @@ on:
     branches: ["**"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      macos_intel:
+        description: 仅在 macOS 15 Intel 上复测安装、单元测试和桌面回读
+        type: boolean
+        default: false
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ inputs.macos_intel && 'macos-intel' || 'ci' }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   test:
+    if: ${{ !inputs.macos_intel }}
     name: 安装、渲染与面板测试 · ${{ matrix.os }} · py${{ matrix.python }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -91,9 +97,10 @@ jobs:
 
   # GitHub 托管的 macOS 图形会话可能限制自动化权限，单独记录命令和回读结果。
   macos-live-wallpaper:
-    name: macOS 壁纸实机验证（仅观测）
-    runs-on: macos-latest
-    continue-on-error: true
+    name: macOS 主屏壁纸回读 · ${{ inputs.macos_intel && 'Intel' || 'Apple Silicon（仅观测）' }}
+    runs-on: ${{ inputs.macos_intel && 'macos-15-intel' || 'macos-latest' }}
+    continue-on-error: ${{ !inputs.macos_intel }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -102,12 +109,36 @@ jobs:
           python-version: "3.12"
 
       - name: 安装依赖
-        run: python -m pip install .
+        run: python -m pip install ".[web,dev]"
+
+      - name: Intel 独立复测
+        if: inputs.macos_intel
+        run: python -m pytest tests/ -q
 
       - name: 主屏探测、横竖排版与壁纸回读
         shell: bash
         timeout-minutes: 3
         run: python -I -u tools/desktop_ci.py 2>&1 | tee macos-apply.txt
+
+      - name: 诊断图形会话与回读失败原因
+        if: failure()
+        shell: bash
+        run: |
+          {
+            echo "AppKit 显示器数量"
+            osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSScreen.screens.count' || true
+            echo "AppKit 主屏路径"
+            osascript -l JavaScript -e 'ObjC.import("AppKit"); ObjC.unwrap($.NSWorkspace.sharedWorkspace.desktopImageURLForScreen($.NSScreen.screens.firstObject).path)' || true
+            echo "System Events 桌面路径"
+            osascript -e 'tell application "System Events" to get picture of desktop 1 as text' || true
+            for process in Dock WallpaperAgent; do
+              if pgrep -u "$(id -u)" -x "$process" >/dev/null; then
+                echo "$process 正在运行"
+              else
+                echo "未检测到 $process"
+              fi
+            done
+          } 2>&1 | tee -a macos-apply.txt
 
       - name: 输出结果
         if: always()
