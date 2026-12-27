@@ -131,7 +131,7 @@ python tools/preview.py --style pedestal --size 1080x1920
 | 平台 | 出图 | 设为壁纸 | 定时轮换 |
 |---|---|---|---|
 | Windows 10/11 | ✅ CI 实测 | SPI 应用主屏版本，本轮使用模拟测试 | schtasks 本轮使用模拟测试 |
-| macOS | ✅ CI 实测 | 已在 macOS 15 Intel 上设置并回读主屏壁纸路径 | LaunchAgent 已做模拟测试 |
+| macOS | ✅ CI 实测 | 已在 macOS 15 Intel 和 macOS 26 Apple 芯片上设置并回读主屏壁纸路径 | LaunchAgent 已做模拟测试 |
 | Linux | ✅ CI 实测 | X11 已在 Xvfb 上用 feh 设置并比对截图，GNOME 和 KDE 已做模拟测试 | crontab 已做模拟测试 |
 
 Linux 支持 GNOME 深浅色背景、KDE Plasma 和部分 X11 窗口管理器（feh）。未知的 Wayland

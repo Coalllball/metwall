@@ -4,7 +4,7 @@
 
 本地实时看板已完成。在仓库根目录运行 `python tools/progress.py`，每 3 秒读取一次本文件，按版本和任务状态筛选。已用临时清单验证勾选同步、计数和 320–1560 px 布局。按 Ctrl+C 关闭服务。
 
-后续 47 项已排期。先做 v0.3 的 7 项 P0。macOS 15 Intel 桌面回读已通过，Apple 芯片复测单独跟踪。
+后续 47 项已排期。先做 v0.3 的 7 项 P0。macOS 15 Intel 和 macOS 26 Apple 芯片均已通过桌面回读。
 
 | 里程碑 | 完成 | P0 | P1 | P2 | 当前状态 |
 | --- | ---: | ---: | ---: | ---: | --- |
@@ -17,7 +17,7 @@
 
 ## v0.2 · 基础体验与跨平台验证
 
-[测试分支](https://github.com/Coalllball/metwall/tree/ux/auto-layout-qa) · [Actions 运行日志](https://github.com/Coalllball/metwall/actions/runs/52088615680) · [![CI](https://github.com/Coalllball/metwall/actions/workflows/ci.yml/badge.svg?branch=ux%2Fauto-layout-qa)](https://github.com/Coalllball/metwall/actions/workflows/ci.yml?query=branch%3Aux%2Fauto-layout-qa)
+[测试分支](https://github.com/Coalllball/metwall/tree/ux/auto-layout-qa) · [Actions 运行日志](https://github.com/Coalllball/metwall/actions/runs/52090119231) · [![CI](https://github.com/Coalllball/metwall/actions/workflows/ci.yml/badge.svg?branch=ux%2Fauto-layout-qa)](https://github.com/Coalllball/metwall/actions/workflows/ci.yml?query=branch%3Aux%2Fauto-layout-qa)
 
 | 编号 | 状态 | 工作 | 验收与结果 |
 | --- | --- | --- | --- |
@@ -33,9 +33,9 @@
 | 10 | ✅ 完成 | 托管环境验证配置 | 已配置 Ubuntu Xvfb 横竖屏回读和 macOS 主屏路径验证。手动运行 CI 时可勾选 macOS 15 Intel 单独复测，失败会记录图形会话诊断。 |
 | 11 | ✅ 完成 | 整体验收与文档 | 旧版和新版依赖各通过 157 项测试。已复测浏览器流程、更新中英文文档和截图。 |
 | 12 | ✅ 完成 | 独立测试分支 | 已推送 ux/auto-layout-qa，保留 main 和 v0.1.0 不变。 |
-| 13 | ✅ 完成 | Linux 托管验证 | [Ubuntu 24.04 · Python 3.9](https://github.com/Coalllball/metwall/actions/runs/52088615680/job/161061799216) 和 [Ubuntu 26.04 · 3.12](https://github.com/Coalllball/metwall/actions/runs/52088615680/job/161061799227) 各通过 157 项测试。Xvfb 横竖屏用 feh 换画 4 次，截图像素比对全部通过。 |
-| 14 | ✅ 完成 | macOS 托管验证 | [macOS 15 Intel](https://github.com/Coalllball/metwall/actions/runs/52089497659/job/161064684692) 通过 157 项测试和 4 组横竖排版。主屏壁纸从 Black.png 切换到 1920×1080 成图，系统回读路径与目标文件一致。 |
-| 15 | ✅ 完成 | Windows 托管验证 | [Windows 托管环境](https://github.com/Coalllball/metwall/actions/runs/52088615680/job/161061799291)通过安装、157 项测试、平台体检和出图。桌面设置与定时轮换使用模拟测试。 |
+| 13 | ✅ 完成 | Linux 托管验证 | [Ubuntu 24.04 · Python 3.9](https://github.com/Coalllball/metwall/actions/runs/52090119231/job/161066686534) 和 [Ubuntu 26.04 · 3.12](https://github.com/Coalllball/metwall/actions/runs/52090119231/job/161066686912) 各通过 157 项测试。Xvfb 横竖屏用 feh 换画 4 次，截图像素比对全部通过。 |
+| 14 | ✅ 完成 | macOS 托管验证 | [macOS 15 Intel](https://github.com/Coalllball/metwall/actions/runs/52089497659/job/161064684692) 和 [macOS 26 Apple 芯片](https://github.com/Coalllball/metwall/actions/runs/52090119231/job/161066686692) 各通过 157 项测试。两组运行器均通过 4 组横竖排版，主屏设置后回读路径与成图一致。 |
+| 15 | ✅ 完成 | Windows 托管验证 | [Windows 托管环境](https://github.com/Coalllball/metwall/actions/runs/52090119231/job/161066686922)通过安装、157 项测试、平台体检和出图。桌面设置与定时轮换使用模拟测试。 |
 
 ## 验收清单
 
@@ -55,7 +55,7 @@
 - [x] 14. macOS 托管验证
 - [x] 15. Windows 托管验证
 
-**补充验证**　macOS 26 Apple 芯片首次设置后仍读到 Black.png。加入 AppKit 和异步回读后，[主屏验证](https://github.com/Coalllball/metwall/actions/runs/52088615680/job/161061798983)和[安装测试](https://github.com/Coalllball/metwall/actions/runs/52088615680/job/161061799234)在排队。
+**补充验证**　macOS 已修复命令成功却仍显示 Black.png 的误报。同一件横幅在 [Intel 1920×1080](https://github.com/Coalllball/metwall/actions/runs/52089497659/job/161064684692) 选择全幅，在 [Apple 芯片 1024×768](https://github.com/Coalllball/metwall/actions/runs/52090119231/job/161066686833) 选择基座。两次都从系统读回了目标文件路径。
 
 ## 后续版本与验收清单
 
