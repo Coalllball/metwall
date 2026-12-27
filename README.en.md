@@ -149,7 +149,7 @@ python tools/preview.py --style pedestal --size 1080x1920
 | Platform | Compose | Set wallpaper | Scheduled rotation |
 |---|---|---|---|
 | Windows 10/11 | ✅ verified in CI | SPI applies the primary display's version, mock tests in this round | Mock tests for schtasks in this round |
-| macOS | ✅ verified in CI | Main display path verification pending | Mock tests for LaunchAgent |
+| macOS | ✅ verified in CI | Applied and verified the primary display's wallpaper path on macOS 15 Intel | Mock tests for LaunchAgent |
 | Linux | ✅ verified in CI | Verified via feh and screenshot comparison on X11 (Xvfb), mock tests for GNOME and KDE | Mock tests for crontab |
 
 Linux supports light and dark GNOME backgrounds, KDE Plasma, and selected X11 window managers via feh.

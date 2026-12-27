@@ -1,8 +1,8 @@
 # Met Wallpaper 项目进度
 
-**v0.2 已完成 14 / 15 项**　·　[首轮并行分工](#后续版本与验收清单)　·　[当前验收清单](#验收清单)
+**v0.2 已完成 15 / 15 项**　·　[首轮并行分工](#后续版本与验收清单)　·　[当前验收清单](#验收清单)
 
-后续 47 项已排期。先做 v0.3 的 7 项 P0，macOS 托管复测单独跟踪。
+后续 47 项已排期。先做 v0.3 的 7 项 P0。macOS 15 Intel 桌面回读已通过，Apple 芯片复测单独跟踪。
 
 | 里程碑 | 完成 | P0 | P1 | P2 | 当前状态 |
 | --- | ---: | ---: | ---: | ---: | --- |
@@ -32,7 +32,7 @@
 | 11 | ✅ 完成 | 整体验收与文档 | 旧版和新版依赖各通过 157 项测试。已复测浏览器流程、更新中英文文档和截图。 |
 | 12 | ✅ 完成 | 独立测试分支 | 已推送 ux/auto-layout-qa，保留 main 和 v0.1.0 不变。 |
 | 13 | ✅ 完成 | Linux 托管验证 | [Ubuntu 24.04 · Python 3.9](https://github.com/Coalllball/metwall/actions/runs/52088615680/job/161061799216) 和 [Ubuntu 26.04 · 3.12](https://github.com/Coalllball/metwall/actions/runs/52088615680/job/161061799227) 各通过 157 项测试。Xvfb 横竖屏用 feh 换画 4 次，截图像素比对全部通过。 |
-| 14 | 🟡 进行中 | macOS 托管验证 | 首次识别 1024×768，设置后仍读到 Black.png。已增加 AppKit 和异步回读，正在等待[主屏验证](https://github.com/Coalllball/metwall/actions/runs/52088615680/job/161061798983)和[安装测试](https://github.com/Coalllball/metwall/actions/runs/52088615680/job/161061799234)。 |
+| 14 | ✅ 完成 | macOS 托管验证 | [macOS 15 Intel](https://github.com/Coalllball/metwall/actions/runs/52089497659/job/161064684692) 通过 157 项测试和 4 组横竖排版。主屏壁纸从 Black.png 切换到 1920×1080 成图，系统回读路径与目标文件一致。 |
 | 15 | ✅ 完成 | Windows 托管验证 | [Windows 托管环境](https://github.com/Coalllball/metwall/actions/runs/52088615680/job/161061799291)通过安装、157 项测试、平台体检和出图。桌面设置与定时轮换使用模拟测试。 |
 
 ## 验收清单
@@ -50,8 +50,10 @@
 - [x] 11. 整体验收与文档
 - [x] 12. 独立测试分支
 - [x] 13. Linux 托管验证
-- [ ] 14. macOS 托管验证
+- [x] 14. macOS 托管验证
 - [x] 15. Windows 托管验证
+
+**补充验证**　macOS 26 Apple 芯片首次设置后仍读到 Black.png。加入 AppKit 和异步回读后，[主屏验证](https://github.com/Coalllball/metwall/actions/runs/52088615680/job/161061798983)和[安装测试](https://github.com/Coalllball/metwall/actions/runs/52088615680/job/161061799234)在排队。
 
 ## 后续版本与验收清单
 
