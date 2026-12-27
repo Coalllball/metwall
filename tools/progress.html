@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>项目进度 · Met Wallpaper</title>
+<style>
+  * { box-sizing:border-box }
+  body { margin:0; background:#fbfaf6; color:#23231f; font:15px/1.6 system-ui,sans-serif }
+  main { max-width:1080px; margin:auto; padding:32px 24px }
+  header, section, .row, .task { display:flex; align-items:center; gap:12px }
+  header, .row { justify-content:space-between }
+  header { border-bottom:1px solid #bdbcb2; padding-bottom:14px; color:#57564e; font-size:13px }
+  strong { font:bold 24px Georgia,serif; color:#b02129; letter-spacing:-.5px }
+  h1 { font-size:32px; margin:30px 0 18px; letter-spacing:-1px }
+  h2 { font-size:19px; margin:0 }
+  a { color:#9c1e28; text-underline-offset:3px }
+  section { align-items:stretch; gap:6px; margin-bottom:30px; flex-wrap:wrap }
+  button, select { font:inherit; color:inherit; border:1px solid #dad9cf; cursor:pointer; border-radius:5px; background:transparent; padding:6px 10px }
+  button { text-align:left; padding:12px; flex:1 0 120px; background:white }
+  button:hover { border-color:#b02129 }
+  [aria-pressed=true] { background:#292925; color:white; border-color:#292925 }
+  .bar { height:4px; background:#cecabe77; display:block; margin-top:12px }
+  .bar i { display:block; height:100%; background:#b02129 }
+  [aria-pressed=true] i { background:#f59489 }
+  .task { align-items:flex-start; padding:16px 0; border-top:1px solid #dddcd4 }
+  #tasks { margin-top:14px }
+  .state { flex:none; font-size:13px; font-weight:600; color:#62615b; margin-top:2px; min-width:60px }
+  .done { color:#196044 }
+  .active { color:#8c5304 }
+  .blocked, #sync.error { color:#ac1925 }
+  .code { color:#66655f; font:13px/1.5 ui-monospace,monospace; margin-right:10px }
+  p, aside { margin:5px 0 0; font-size:14px; color:#5c5b53; overflow-wrap:anywhere }
+  aside:not(:empty) { background:#f2eee3; padding:10px 14px; margin-top:15px }
+  :focus-visible { outline:3px solid #3477b8; outline-offset:2px }
+  @media(max-width:650px) {
+    main { padding:18px 16px }
+    header,.row { flex-wrap:wrap }
+    h1 { font-size:26px; margin:18px 0 12px }
+    h2 { font-size:17px }
+    section { margin-bottom:20px }
+    button { flex-basis:29%; padding:8px; font-size:13px }
+    button .row { gap:3px }
+    .task { gap:6px }
+    .state { min-width:54px }
+  }
+</style>
+<main>
+  <header><strong>Met Wallpaper</strong><span id="sync">正在读取本地清单…</span></header>
+  <h1>项目进度</h1>
+  <section id="versions" aria-label="选择版本"></section>
+  <div class="row">
+    <h2 id="title"></h2>
+    <select id="filter" aria-label="筛选任务">
+      <option value="all">全部任务</option><option value="open">未完成</option>
+      <option value="active">进行中</option><option value="blocked">受阻</option>
+      <option value="done">已完成</option>
+    </select>
+  </div>
+  <aside id="note"></aside>
+  <div id="tasks" aria-live="polite"></div>
+</main>
+<script>
+  const byId = id => document.getElementById(id);
+  const sync = byId('sync'), filter = byId('filter');
+  let lastText = '', versions = [], selected = 0;
+
+  // 读取两种清单格式。首版的勾选和验收证据分开存放，后续版本每项占一行。
+  function parse(text) {
+    const evidence = new Map();
+    for (const m of text.matchAll(/^\| (\d+) \| (.+?) \| .+? \| (.+?) \|\s*$/gm)) {
+      evidence.set(m[1], {status:m[2], detail:m[3]});
+    }
+    const groups = [];
+    let group;
+    for (const line of text.split(/\r?\n/)) {
+      const heading = line.match(/^#{2,3} (v[\d.]+) · (.+)/);
+      if (heading) {
+        group = {version:heading[1], name:heading[2], tasks:[], note:''};
+        groups.push(group);
+      }
+      if (!group) continue;
+      if (line.startsWith('**补充验证**')) group.note = line.slice(8).trim();
+      const box = line.match(/^- \[([ xX])\] (.+)/);
+      if (!box) continue;
+      const row = box[2].match(/^(\d+)\. (.+)/);
+      const plan = box[2].match(/^\*\*([\d.]+ · P\d)\*\* (.+)/);
+      if (!row && !plan) continue;
+      const [, code, body] = row || plan;
+      const proof = row && evidence.get(code);
+      const status = proof?.status || body;
+      const state = box[1] !== ' ' ? 'done' : /🔴|⛔|受阻/.test(status) ? 'blocked'
+        : /🟡|进行中/.test(status) ? 'active' : 'pending';
+      const [title, ...rest] = body.split('。');
+      group.tasks.push({code, state, title, detail:proof?.detail || rest.join('。')});
+    }
+    return groups.filter(g => g.tasks.length);
+  }
+
+  function add(parent, tag, text = '', cls = '') {
+    const el = document.createElement(tag);
+    el.className = cls;
+    el.textContent = text;
+    parent.append(el);
+    return el;
+  }
+  function links(el, text) {
+    let start = 0;
+    for (const m of text.matchAll(/\[([^\]]+)\]\((https:\/\/github\.com\/[^)\s]+)\)/g)) {
+      el.append(text.slice(start, m.index));
+      const link = add(el, 'a', m[1]);
+      link.href = m[2];
+      link.target = '_blank';
+      link.rel = 'noreferrer';
+      start = m.index + m[0].length;
+    }
+    el.append(text.slice(start));
+  }
+  function show() {
+    const group = versions[selected];
+    if (!group) return;
+    const nav = byId('versions'), tasks = byId('tasks'), note = byId('note');
+    byId('title').textContent = group.name;
+    Array.from(nav.children).forEach((btn, i) => btn.setAttribute('aria-pressed', i === selected));
+    note.replaceChildren();
+    links(note, group.note);
+    tasks.replaceChildren();
+    const labels = {done:'✓ 完成', active:'进行中', blocked:'受阻', pending:'待开始'};
+    for (const t of group.tasks) {
+      if (filter.value === 'open' ? t.state === 'done' : !['all', t.state].includes(filter.value)) continue;
+      const item = add(tasks, 'div', '', 'task');
+      add(item, 'span', labels[t.state], 'state ' + t.state);
+      const content = add(item, 'div');
+      add(content, 'span', t.code, 'code');
+      add(content, 'b', t.title);
+      links(add(content, 'p'), t.detail);
+    }
+    if (!tasks.children.length) add(tasks, 'p', '此版本没有符合筛选条件的任务。');
+  }
+  function render() {
+    const nav = byId('versions');
+    const focused = Array.from(nav.children).indexOf(document.activeElement);
+    nav.replaceChildren();
+    versions.forEach((group, i) => {
+      const count = group.tasks.filter(t => t.state === 'done').length;
+      const btn = add(nav, 'button');
+      const row = add(btn, 'span', '', 'row');
+      add(row, 'b', group.version);
+      add(row, 'span', count + ' / ' + group.tasks.length);
+      add(add(btn, 'span', '', 'bar'), 'i').style.width = count / group.tasks.length * 100 + '%';
+      btn.onclick = () => { selected = i; show(); };
+    });
+    show();
+    nav.children[focused]?.focus({preventScroll:true});
+  }
+  async function refresh() {
+    try {
+      const response = await fetch('/PROGRESS.md', {cache:'no-store'});
+      if (!response.ok) throw Error();
+      const text = await response.text();
+      if (!text || text !== lastText) {
+        const next = parse(text);
+        if (!next.length) throw Error();
+        selected = Math.max(0, next.findIndex(g => g.version === versions[selected]?.version));
+        versions = next;
+        render();
+        lastText = text;
+      }
+      sync.className = '';
+      sync.textContent = '本地清单 · 已同步 ' + new Date().toLocaleTimeString('zh-CN');
+    } catch {
+      sync.className = 'error';
+      sync.textContent = '清单读取失败，3 秒后重试';
+    }
+    setTimeout(refresh, 3000);
+  }
+  filter.onchange = show;
+  if (location.protocol === 'file:') {
+    sync.textContent = '请在项目根目录运行 python tools/progress.py 打开实时进度页';
+    filter.hidden = true;
+  } else refresh();
+</script>
+</html>

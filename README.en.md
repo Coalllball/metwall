@@ -174,6 +174,10 @@ refusing to finish if any metric drifts.
 
 ## Development
 
+The [project checklist](PROGRESS.md) tracks tasks by version. Run `python tools/progress.py` from the
+repository to view progress in your browser. It reads the local checklist every three seconds and
+listens on a random loopback port. Press Ctrl+C to stop.
+
 ```
 pip install -e ".[web,dev]"
 python -m pytest tests/ -v      # offline tests for rendering, dashboard APIs, cache and storage

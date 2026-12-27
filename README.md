@@ -154,6 +154,9 @@ Linux 支持 GNOME 深浅色背景、KDE Plasma 和部分 X11 窗口管理器（
 
 ## 开发
 
+[项目计划与验收清单](PROGRESS.md)记录各版本任务。在源码目录运行 `python tools/progress.py` 打开只读看板。
+看板每 3 秒读取本地清单，只监听本机随机端口。按 Ctrl+C 停止。
+
 ```
 pip install -e ".[web,dev]"
 python -m pytest tests/ -v      # 离线测试渲染、面板 API、缓存和收藏历史
