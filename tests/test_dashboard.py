@@ -1,4 +1,5 @@
 """通过 ASGI 路由跑完整面板流程，使用临时数据目录、随包图片和模拟桌面。"""
+import asyncio
 import json
 from importlib.util import find_spec, module_from_spec
 from io import BytesIO
@@ -59,17 +60,29 @@ async def request_api(tmp_path, monkeypatch, desktop):
         """直接发送 ASGI HTTP 消息，无需开放端口或引入额外 HTTP 客户端。"""
         path, _, query = url.partition("?")
         scope = {
+            "asgi": {"version": "3.0", "spec_version": "2.4"},
             "type": "http", "http_version": "1.1", "method": method, "scheme": "http",
             "path": path, "root_path": "", "query_string": query.encode(),
             "headers": [(b"host", b"localhost"), (b"content-type", b"application/json")],
         }
         messages = []
+        delivered = False
+        finished = asyncio.Event()
 
         async def receive():
-            return {"type": "http.request", "body": json.dumps(data).encode() if data else b""}
+            # 请求体只投递一次。框架等待客户端断线时必须让出事件循环。
+            nonlocal delivered
+            if delivered:
+                await finished.wait()
+                return {"type": "http.disconnect"}
+            delivered = True
+            return {"type": "http.request", "body": json.dumps(data).encode() if data else b"",
+                    "more_body": False}
 
         async def send(message):
             messages.append(message)
+            if message["type"] == "http.response.body" and not message.get("more_body"):
+                finished.set()
 
         await app(scope, receive, send)
         start, *chunks = messages

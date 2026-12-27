@@ -21,7 +21,8 @@ jobs:
           - { os: ubuntu-latest,  python: "3.12" }
           - { os: macos-latest,   python: "3.12" }
           - { os: windows-latest, python: "3.12" }
-          - { os: ubuntu-latest,  python: "3.9" }
+          # Python 3.9 的托管二进制最高支持 Ubuntu 24.04。
+          - { os: ubuntu-24.04,   python: "3.9" }
     steps:
       - uses: actions/checkout@v4
 
@@ -49,7 +50,8 @@ jobs:
           PY
 
       - name: 单元测试（离线渲染与面板 API）
-        run: python -m pytest tests/ -v
+        timeout-minutes: 5
+        run: python -u -m pytest tests/ -v -o faulthandler_timeout=60
 
       - name: 平台体检
         shell: bash

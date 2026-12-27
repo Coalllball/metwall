@@ -1,8 +1,8 @@
 # Met Wallpaper 项目进度
 
-**已完成 11 / 15 项**　·　进行中 1 项
+**已完成 12 / 15 项**　·　进行中 3 项
 
-验证在独立目录和 GitHub 托管环境进行，不触碰个人壁纸、收藏或系统计划任务。
+[测试分支](https://github.com/Coalllball/metwall/tree/ux/auto-layout-qa) · [查看最新 Actions 实时进度](https://github.com/Coalllball/metwall/actions?query=branch%3Aux%2Fauto-layout-qa)
 
 | 编号 | 状态 | 工作 | 验收与结果 |
 | --- | --- | --- | --- |
@@ -16,11 +16,11 @@
 | 8 | ✅ 完成 | macOS 适配 | 已实现主屏旋转和 Retina、路径传参、LaunchAgent 更新与回滚。14 项模拟测试通过。托管验证见第 14 项。 |
 | 9 | ✅ 完成 | Linux 适配 | 已实现 X11 与 Wayland 尺寸检测、GNOME 双键、KDE 和 feh 分流，桌面与排程模拟测试通过。托管验证见第 13 项。 |
 | 10 | ✅ 完成 | 托管环境验证配置 | 已配置独立 Ubuntu Xvfb 横竖屏回读，以及 macOS 主屏设置与路径验证。 |
-| 11 | ✅ 完成 | 整体验收与文档 | 154 项离线测试通过。已完成 Chrome 全流程复测、英文断行修复、中英文文档和面板截图更新。 |
-| 12 | 🟡 进行中 | 独立测试分支 | 已核对远端 main 仍是 2507e4e，使用 ux/auto-layout-qa 测试分支。 |
-| 13 | 待开始 | Linux 托管验证 | 核对 Ubuntu 测试、横竖虚拟显示器和壁纸设置结果。 |
-| 14 | 待开始 | macOS 托管验证 | 核对 macOS 测试、主屏读取及桌面调用结果。 |
-| 15 | 待开始 | Windows 托管验证 | 核对 Windows 安装与测试。 |
+| 11 | ✅ 完成 | 整体验收与文档 | 旧版和新版依赖各通过 154 项测试。已复测浏览器流程、更新中英文文档和截图。 |
+| 12 | ✅ 完成 | 独立测试分支 | 已推送 ux/auto-layout-qa（dbbc3ad），保留 main 和 v0.1.0 不变。 |
+| 13 | 🟡 进行中 | Linux 托管验证 | Python 3.9 验证固定到 Ubuntu 24.04，3.12 继续使用最新 Ubuntu。已修复新版 Starlette 下的测试阻塞，等待重跑。 |
+| 14 | 🟡 进行中 | macOS 托管验证 | 核对 macOS 测试、主屏读取及桌面调用结果。 |
+| 15 | 🟡 进行中 | Windows 托管验证 | 核对 Windows 安装与测试。 |
 
 ## 验收清单
 
@@ -35,7 +35,7 @@
 - [x] 9. Linux 适配
 - [x] 10. 托管环境验证配置
 - [x] 11. 整体验收与文档
-- [ ] 12. 独立测试分支
+- [x] 12. 独立测试分支
 - [ ] 13. Linux 托管验证
 - [ ] 14. macOS 托管验证
 - [ ] 15. Windows 托管验证
