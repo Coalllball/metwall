@@ -5,6 +5,7 @@ import plistlib
 import re
 import subprocess
 import tempfile
+import time
 from functools import cached_property
 from pathlib import Path
 from subprocess import TimeoutExpired
@@ -23,12 +24,33 @@ const size = screen.frame.size
 const scale = screen.backingScaleFactor
 Math.round(size.width * scale) + 'x' + Math.round(size.height * scale)
 """
-_SET_PICTURE = """
+_WORKSPACE_SET = """
+ObjC.import('AppKit')
+function run(argv) {
+    const workspace = $.NSWorkspace.sharedWorkspace
+    const displays = $.NSScreen.screens
+    const url = $.NSURL.fileURLWithPath(argv[0])
+    if (!displays.count) throw Error('No active display')
+    for (let i = 0; i < displays.count; i++) {
+        const screen = displays.objectAtIndex(i)
+        if (!workspace.setDesktopImageURLForScreenOptionsError(url, screen, $.NSDictionary.dictionary, Ref())) {
+            throw Error('Could not set desktop image')
+        }
+    }
+}
+"""
+_WORKSPACE_READ = """
+ObjC.import('AppKit')
+const url = $.NSWorkspace.sharedWorkspace.desktopImageURLForScreen($.NSScreen.screens.firstObject)
+ObjC.unwrap(url.path)
+"""
+_EVENTS_SET = """
 on run argv
-    set imageFile to POSIX file (item 1 of argv)
-    tell application "System Events" to set picture of every desktop to imageFile
+    set imagePath to item 1 of argv
+    tell application "System Events" to set picture of every desktop to imagePath
 end run
 """
+_EVENTS_READ = 'tell application "System Events" to get picture of desktop 1 as text'
 
 
 def _profile_size(text):
@@ -75,14 +97,43 @@ class MacSetter(WallpaperSetter):
             pass
         return 1920, 1080
 
-    def set(self, path):
-        # 文件名通过独立参数传入，双引号、反斜线和换行都不会改变脚本。
+    @staticmethod
+    def _script(source, *args, timeout=3):
+        language = ["-l", "JavaScript"] if source in (_WORKSPACE_SET, _WORKSPACE_READ) else []
         try:
-            r = subprocess.run(["osascript", "-e", _SET_PICTURE, os.fspath(path)],
-                               capture_output=True, text=True, timeout=45)
-            return r.returncode == 0
-        except (OSError, TimeoutExpired):
-            return False
+            r = subprocess.run(["osascript", *language, "-e", source, *args],
+                               capture_output=True, text=True, timeout=timeout)
+            if r.returncode == 0:
+                return r.stdout.removesuffix("\n")
+        except (OSError, TimeoutExpired, UnicodeError):
+            pass
+        return None
+
+    def current_path(self):
+        """主屏当前壁纸的实际路径。动态桌面或无图形会话时可能无法取得。"""
+        for source in (_WORKSPACE_READ, _EVENTS_READ):
+            path = self._script(source)
+            if path and path.startswith("/"):
+                return path
+        return None
+
+    def set(self, path):
+        # 路径独立传参。系统可能异步更新桌面，命令退出码不能代替回读。
+        target = os.fspath(path)
+        if not target.startswith("/"):
+            target = os.path.abspath(target)
+        for source in (_WORKSPACE_SET, _EVENTS_SET):
+            if self._script(source, target, timeout=20) is None:
+                continue
+            deadline = time.monotonic() + 6
+            while True:
+                actual = self.current_path()
+                if actual and os.path.realpath(actual) == os.path.realpath(target):
+                    return True
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.4)
+        return False
 
 
 def open_image(path):

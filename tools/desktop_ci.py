@@ -64,13 +64,12 @@ def main():
 
     if setter.name == "macos":
         path = compose(10799, actual)
-        if not setter.set(str(path)):
-            sys.exit("壁纸设置未成功，请检查图形会话和 System Events 自动化权限")
-        print("- 设置命令成功，正在回读桌面")
-        script = 'tell application "System Events" to get picture of desktop 1 as text'
-        value = subprocess.check_output(["osascript", "-e", script], text=True, timeout=15)
-        assert value.strip().endswith(path.name), f"壁纸路径未匹配，系统返回 {value.strip()}"
-        print("- System Events 壁纸路径回读通过")
+        print(f"- 设置前主屏壁纸为 {setter.current_path()}")
+        success = setter.set(str(path))
+        value = setter.current_path()
+        print(f"- 设置后主屏壁纸为 {value}")
+        assert success and value and path.samefile(value), f"未能确认主屏壁纸已切换为 {path}"
+        print("- macOS 主屏壁纸路径回读通过")
 
 
 if __name__ == "__main__":
