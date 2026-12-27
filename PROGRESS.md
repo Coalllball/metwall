@@ -24,16 +24,16 @@
 | 3 | ✅ 完成 | 原作与九种壁纸预览 | 浏览器已逐一切换九种风格，模拟应用后核对历史。预览不写入历史。 |
 | 4 | ✅ 完成 | 安装包与静态文件 | Windows 独立 wheel 安装已验证静态文件、字体和 19 组作品资源。 |
 | 5 | ✅ 完成 | CLI 历史与定时轮换 | 成功后记录具体风格。已模拟验证三平台参数、冻结路径及 Linux 读取失败保护。 |
-| 6 | ✅ 完成 | 横竖画幅自动排版 | 自动模式按实际图像和屏幕逐屏选择。已验证 85% 裁剪阈值、横竖双屏、手选与随机模式。 |
+| 6 | ✅ 完成 | 横竖画幅自动排版 | 按画作与屏幕比例选风格，已验证 85% 画面保留阈值、横竖双屏、手选与随机模式。Windows CLI 可逐屏出图，自动应用使用主屏版本。 |
 | 7 | ✅ 完成 | 面板自动预览与手动覆盖 | Chrome 已验证自动识别为展签、九种手选风格、随机与历史回看。桌面调用使用模拟对象验证。 |
 | 8 | ✅ 完成 | macOS 适配 | 已实现主屏旋转和 Retina、AppKit 与 System Events 路径回读、LaunchAgent 更新与回滚。17 项模拟测试通过。 |
 | 9 | ✅ 完成 | Linux 适配 | 已实现 X11 与 Wayland 尺寸检测、GNOME 双键、KDE 和 feh 分流，桌面与排程模拟测试通过。托管验证见第 13 项。 |
 | 10 | ✅ 完成 | 托管环境验证配置 | 已配置独立 Ubuntu Xvfb 横竖屏回读，以及 macOS 主屏设置与路径验证。 |
 | 11 | ✅ 完成 | 整体验收与文档 | 旧版和新版依赖各通过 157 项测试。已复测浏览器流程、更新中英文文档和截图。 |
 | 12 | ✅ 完成 | 独立测试分支 | 已推送 ux/auto-layout-qa，保留 main 和 v0.1.0 不变。 |
-| 13 | ✅ 完成 | Linux 托管验证 | Ubuntu 24.04（Python 3.9）和 26.04（3.12）通过，Xvfb 横竖屏 feh 设置后已通过像素比对。 |
-| 14 | 🟡 进行中 | macOS 托管验证 | 首次识别 1024×768，系统命令成功但壁纸仍为 Black.png。已增加 AppKit 支持，等待路径与当前桌面一致才报告成功，正在复测。 |
-| 15 | ✅ 完成 | Windows 托管验证 | Windows 托管环境安装、测试、平台体检和出图全部通过。 |
+| 13 | ✅ 完成 | Linux 托管验证 | [Ubuntu 24.04 · Python 3.9](https://github.com/Coalllball/metwall/actions/runs/52088615680/job/161061799216) 和 [Ubuntu 26.04 · 3.12](https://github.com/Coalllball/metwall/actions/runs/52088615680/job/161061799227) 各通过 157 项测试。Xvfb 横竖屏用 feh 换画 4 次，截图像素比对全部通过。 |
+| 14 | 🟡 进行中 | macOS 托管验证 | 首次识别 1024×768，设置后仍读到 Black.png。已增加 AppKit 和异步回读，正在等待[主屏验证](https://github.com/Coalllball/metwall/actions/runs/52088615680/job/161061798983)和[安装测试](https://github.com/Coalllball/metwall/actions/runs/52088615680/job/161061799234)。 |
+| 15 | ✅ 完成 | Windows 托管验证 | [Windows 托管环境](https://github.com/Coalllball/metwall/actions/runs/52088615680/job/161061799291)通过安装、157 项测试、平台体检和出图。桌面设置与定时轮换使用模拟测试。 |
 
 ## 验收清单
 

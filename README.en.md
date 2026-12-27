@@ -57,8 +57,9 @@ and display proportions. Use `--style random` for a random pick or choose a spec
 - On a landscape display, `column` fits portrait or square works. A narrower landscape work can use `label` if it fits the image area.
 - `pedestal` keeps the entire image visible for very wide works or landscape works on a portrait display.
 
-When the CLI detects multiple displays, automatic mode selects and renders a layout for each one.
-History records the specific style used on the primary display.
+On Windows, the CLI selects and renders a layout for each detected display in automatic mode.
+The dashboard, macOS and Linux render for the primary display. Automatic application uses the primary
+display's version and saves its style in history.
 
 ## Web dashboard
 
@@ -147,12 +148,12 @@ python tools/preview.py --style pedestal --size 1080x1920
 
 | Platform | Compose | Set wallpaper | Scheduled rotation |
 |---|---|---|---|
-| Windows 10/11 | ✅ verified | ✅ verified (SPI; per-monitor via `IDesktopWallpaper`) | ✅ verified (schtasks) |
-| macOS | ✅ verified in CI | ✅ verified in CI (osascript succeeds) | ⚠️ not confirmed (LaunchAgent) |
-| Linux | ✅ verified in CI | ⚠️ not confirmed (gsettings / plasma-apply / feh) | ⚠️ not confirmed (crontab) |
+| Windows 10/11 | ✅ verified in CI | SPI applies the primary display's version, mock tests in this round | Mock tests for schtasks in this round |
+| macOS | ✅ verified in CI | Main display path verification pending | Mock tests for LaunchAgent |
+| Linux | ✅ verified in CI | Verified via feh and screenshot comparison on X11 (Xvfb), mock tests for GNOME and KDE | Mock tests for crontab |
 
 Linux supports light and dark GNOME backgrounds, KDE Plasma, and selected X11 window managers via feh.
-Other Wayland desktops can still render images. macOS requires permission to control System Events.
+Other Wayland desktops can still render images. macOS uses AppKit first. The System Events fallback may require Automation permission.
 See the [project checklist](PROGRESS.md) for verification status.
 
 ## Fonts

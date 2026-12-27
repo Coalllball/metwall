@@ -54,7 +54,8 @@ wallpaper config [代理地址]                     # 查看/设置/清除配置
 - 横屏上，竖幅或方幅选 `column`。略窄的横幅适合展签图片区时，选 `label`。
 - 超宽画作或竖屏上的横幅选 `pedestal`，完整保留画面。
 
-CLI 检测到多台显示器时，自动模式会为每块屏幕分别选风格并出图。历史记录保存主屏实际使用的风格。
+Windows CLI 检测到多台显示器时，自动模式为每块屏幕分别选风格并出图。面板、macOS 和 Linux 按主屏出图。
+自动应用使用主屏版本，历史记录保存实际使用的风格。
 
 ## Web dashboard
 
@@ -129,12 +130,13 @@ python tools/preview.py --style pedestal --size 1080x1920
 
 | 平台 | 出图 | 设为壁纸 | 定时轮换 |
 |---|---|---|---|
-| Windows 10/11 | ✅ 已实测 | ✅ 已实测（SPI；每屏独立用 `IDesktopWallpaper`） | ✅ 已实测（schtasks） |
-| macOS | ✅ CI 实测 | ✅ CI 实测（osascript 返回成功） | ⚠️ 未确认（LaunchAgent） |
-| Linux | ✅ CI 实测 | ⚠️ 未确认（gsettings / plasma-apply / feh） | ⚠️ 未确认（crontab） |
+| Windows 10/11 | ✅ CI 实测 | SPI 应用主屏版本，本轮使用模拟测试 | schtasks 本轮使用模拟测试 |
+| macOS | ✅ CI 实测 | 主屏壁纸路径回读待确认 | LaunchAgent 已做模拟测试 |
+| Linux | ✅ CI 实测 | X11 已在 Xvfb 上用 feh 设置并比对截图，GNOME 和 KDE 已做模拟测试 | crontab 已做模拟测试 |
 
 Linux 支持 GNOME 深浅色背景、KDE Plasma 和部分 X11 窗口管理器（feh）。未知的 Wayland
-桌面可生成图片。macOS 需要允许应用控制 System Events。验证范围和当前结果见[项目进度](PROGRESS.md)。
+桌面可生成图片。macOS 优先使用 AppKit，回退到 System Events 时可能需要授予自动化权限。
+验证范围和当前结果见[项目进度](PROGRESS.md)。
 
 ## 字体
 
